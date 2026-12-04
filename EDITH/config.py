@@ -32,7 +32,7 @@ def save_env_value(key: str, value: str) -> None:
 _load_env()
 
 USER_NAME = os.environ.get("EDITH_USER_NAME", "Boss")
-MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 VOICE_ENABLED = os.environ.get("EDITH_VOICE", "on").lower() != "off"
 # "ask" = confirm risky actions (run commands, close apps, write files); "auto" = never ask.
 CONFIRM_MODE = os.environ.get("EDITH_CONFIRM", "ask").lower()
