@@ -1,6 +1,6 @@
 # E.D.I.T.H. — personal AI assistant for Windows
 
-**Version 3.2.0 "Explorer"** (5 Dec 2026) · see [CHANGELOG.md](CHANGELOG.md)
+**Version 3.3.0 "Explorer"** (5 Dec 2026) · see [CHANGELOG.md](CHANGELOG.md)
 
 A voice-controlled desktop assistant with a sci-fi HUD. It routes each request to the
 best of eight AI engines, cloud or local, and acts on your PC.
@@ -102,6 +102,16 @@ How it stays fast:
 - **Free browsing**: `browse_page` opens any page and returns its text plus its links, so she
   can keep clicking through a site (articles, docs, next pages, download pages).
 - `show_search_results` / `open_website` open things in your own browser for you to see.
+
+## Full power: no confirmations, admin without prompts
+- ⚙ Settings → Permissions → **No limits**: she never asks before deleting, changing,
+  installing or running commands. Deleted files still go to the Recycle Bin and changed files
+  are backed up (`restore_backup`), so mistakes can be undone.
+- Admin commands without a UAC prompt each time: run `.venv\Scripts\python make_admin_task.py`
+  once and click **Yes** on the Windows prompt. It creates the scheduled task "EDITH Admin"
+  (highest privileges, only while you're logged in); `run_as_admin` hands commands to it via
+  `admin_runner.pyw`. Remove it with `make_admin_task.py remove`. Note: any program running as
+  you could use this task too, so only keep it on your own PC.
 
 ## Shortcut: Ctrl + Alt + E
 Run `.venv\Scripts\python make_shortcut.py` once. It adds an **EDITH** shortcut to the Start

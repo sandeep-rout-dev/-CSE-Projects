@@ -342,7 +342,7 @@
     <div class="sect">
       <h4>Permissions</h4>
       <p class="help" id="permhelp"></p>
-      <div class="seg" id="permseg"><button data-v="full">Full access</button><button data-v="ask">Ask first</button></div>
+      <div class="seg" id="permseg"><button data-v="auto">No limits</button><button data-v="full">Full access</button><button data-v="ask">Ask first</button></div>
     </div>
     <div class="sect">
       <h4>Engines</h4>
@@ -660,6 +660,7 @@ function applySettings(s) {
   $("#bargesw").classList.toggle("on", !!s.barge);
   document.querySelectorAll("#permseg button").forEach((b) => b.classList.toggle("on", b.dataset.v === s.permission));
   $("#permhelp").textContent = s.permission === "ask" ? "EDITH asks before running commands, closing apps, or changing and deleting files."
+    : s.permission === "auto" ? "EDITH never asks: she deletes, changes, installs and runs admin commands straight away. Deleted files still go to the Recycle Bin and changed files are backed up, so mistakes can be undone."
     : "EDITH controls the computer freely. She only asks before destructive actions like wiping drives, deleting folders, or shutting down. Changed files are backed up.";
   if (s.languages) {
     const sel = $("#langsel");

@@ -3,6 +3,19 @@
 All notable changes to E.D.I.T.H. Versions follow [Semantic Versioning](https://semver.org):
 MAJOR for big redesigns, MINOR for new features, PATCH for fixes.
 
+## [3.3.0] - 2026-12-05
+### Added
+- **No limits** permission mode (Settings → Permissions): she never asks before deleting,
+  changing, installing or running commands. Recycle Bin and backups still make it undoable.
+- Admin commands without a UAC prompt each time: `make_admin_task.py` creates the
+  "EDITH Admin" scheduled task (highest privileges); `run_as_admin` runs commands through it
+  (`admin_runner.pyw`), falling back to the normal UAC prompt when it isn't set up.
+
+### Fixed
+- `run_as_admin` crashed when given a time limit; app installers that refuse admin rights
+  (e.g. winget Spotify) now go through the normal command tool. On "Access is denied" she
+  retries with admin rights.
+
 ## [3.2.0] - 2026-12-05
 ### Added
 - Global shortcut **Ctrl + Alt + E**: starts EDITH, or brings her window to the front if she's

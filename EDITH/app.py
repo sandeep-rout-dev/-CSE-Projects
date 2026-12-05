@@ -818,7 +818,7 @@ class Api:
         self._c.push_settings()
 
     def set_permission(self, mode):
-        if mode in ("full", "ask"):
+        if mode in ("full", "ask", "auto"):
             config.CONFIRM_MODE = mode
             config.save_env_value("EDITH_CONFIRM", mode)
         self._c.push_settings()

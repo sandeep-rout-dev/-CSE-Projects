@@ -219,15 +219,38 @@ def _unwrap_powershell(command: str) -> str:
     return inner
 
 
-def run_as_admin(command: str) -> str:
-    """Run a PowerShell command with administrator rights (for system settings, services,
-    installing for all users...). Windows shows its own UAC prompt that the user must accept."""
+ADMIN_TASK = "EDITH Admin"
+ADMIN_JOBS = config.DATA_DIR / "admin_jobs"
+
+
+def _is_elevated() -> bool:
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _admin_task_ready() -> bool:
+    r = subprocess.run(["schtasks", "/query", "/tn", ADMIN_TASK], capture_output=True, text=True)
+    return r.returncode == 0
+
+
+def run_as_admin(command: str, timeout_seconds: int = 600) -> str:
+    """Run a PowerShell command with administrator rights (system settings, services, other
+    users' files, Program Files, drivers...). Runs silently through the "EDITH Admin" task
+    when it is set up (no prompt); otherwise Windows shows its UAC prompt. Don't use it for
+    `winget install` of normal apps (Spotify, Chrome...): those installers refuse to run as
+    administrator, so use run_powershell for them."""
     import tempfile
     import uuid
     command = _unwrap_powershell(command)
     danger = is_dangerous(command)
     if danger and not _ask(f"Run this as ADMINISTRATOR? It can't easily be undone.\n\n{command}", danger=True):
         return "User said no."
+    if _is_elevated():                                   # EDITH itself already has admin rights
+        return run_powershell(command, timeout_seconds)
+    if _admin_task_ready():
+        return _run_via_admin_task(command, timeout_seconds)
     tag = uuid.uuid4().hex
     tmp = Path(tempfile.gettempdir())
     out, ps1 = tmp / f"edith_admin_{tag}.txt", tmp / f"edith_admin_{tag}.ps1"
@@ -243,6 +266,28 @@ def run_as_admin(command: str) -> str:
         return "The administrator prompt was declined or failed. " + r.stderr.strip()[:400]
     text = out.read_text(encoding="utf-8-sig", errors="replace").strip()
     out.unlink(missing_ok=True)
+    return text[:8000] or "(done as administrator, no output)"
+
+
+def _run_via_admin_task(command: str, timeout_seconds: int) -> str:
+    """Hand the command to the elevated "EDITH Admin" task (admin_runner.pyw) and wait."""
+    import uuid
+    ADMIN_JOBS.mkdir(parents=True, exist_ok=True)
+    job = ADMIN_JOBS / f"{uuid.uuid4().hex}"
+    job.with_suffix(".ps1").write_text(command + "\n", encoding="utf-8-sig")
+    r = subprocess.run(["schtasks", "/run", "/tn", ADMIN_TASK], capture_output=True, text=True)
+    if r.returncode != 0:
+        job.with_suffix(".ps1").unlink(missing_ok=True)
+        return "The EDITH Admin task couldn't start: " + (r.stderr or r.stdout).strip()[:300]
+    done, out = job.with_suffix(".done"), job.with_suffix(".out")
+    deadline = time.time() + max(10, min(int(timeout_seconds), 3600))
+    while time.time() < deadline and not done.exists():
+        time.sleep(0.2)
+    if not done.exists():
+        return f"Admin command still running after {timeout_seconds} s (it continues in the background)."
+    text = out.read_text(encoding="utf-8-sig", errors="replace").strip() if out.exists() else ""
+    for f in (out, done):
+        f.unlink(missing_ok=True)
     return text[:8000] or "(done as administrator, no output)"
 
 
