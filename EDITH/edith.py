@@ -1,6 +1,7 @@
 """E.D.I.T.H. - HUD window. Run:  python edith.py"""
 import math
 import queue
+import re
 import threading
 import tkinter as tk
 from tkinter import messagebox, simpledialog
@@ -10,6 +11,56 @@ import config
 BG, PANEL, CYAN, AMBER, GREEN, RED, DIM, TEXT = (
     "#04070c", "#0a121c", "#00e5ff", "#ffb300", "#39ff88", "#ff4d6d", "#1d3a4a", "#cfe9f2")
 STATE_COLORS = {"online": CYAN, "listening": GREEN, "thinking": AMBER, "error": RED}
+
+
+_STOP = re.compile(r"(ok(ay)?,? )?(edith,? )?(stop( listening| talking| the conversation)?|goodbye|good ?bye|bye"
+                   r"(,? edith)?|good night|go to sleep|sleep|that'?s all( for now)?|that'?s it|"
+                   r"(thank you|thanks),? that'?s all|pause( conversation)?|end( the)? conversation)"
+                   r"(,? edith)?[.!]*", re.I)
+
+
+def _is_stop_phrase(text: str) -> bool:
+    return bool(_STOP.fullmatch(text.strip()))
+
+
+class SentenceSpeaker:
+    """Speaks a streaming reply one sentence at a time, skipping ``` code blocks."""
+
+    def __init__(self, speaker) -> None:
+        self.speaker, self.buf, self.in_code = speaker, "", False
+
+    def feed(self, text: str) -> None:
+        if not self.speaker:
+            return
+        self.buf += text
+        while True:
+            if "```" in self.buf:
+                before, _, after = self.buf.partition("```")
+                if not self.in_code:
+                    self._say(before)
+                    self._say("I've put the code on screen.")
+                self.in_code = not self.in_code
+                self.buf = after
+                continue
+            if self.in_code:
+                return
+            ends = [i for i, ch in enumerate(self.buf) if ch in ".!?\n" and
+                    (i + 1 == len(self.buf) or self.buf[i + 1] in " \n")]
+            if not ends or ends[-1] + 1 == len(self.buf):
+                return   # wait for more text so we don't split mid-number like "3.5"
+            cut = ends[-1] + 1
+            self._say(self.buf[:cut])
+            self.buf = self.buf[cut:]
+
+    def flush(self) -> None:
+        if self.speaker and not self.in_code:
+            self._say(self.buf)
+        self.buf = ""
+
+    def _say(self, text: str) -> None:
+        text = text.strip()
+        if text and any(c.isalnum() for c in text):
+            self.speaker.say(text)
 
 
 class HUD:
@@ -22,6 +73,7 @@ class HUD:
         self.ui_q: queue.Queue = queue.Queue()
         self.state, self.angle, self.level = "online", 0.0, 0.0
         self.busy = False
+        self.conversing = False
         self._build()
         self.root.bind("<Control-space>", lambda e: self.listen())
         self.root.bind("<Escape>", lambda e: self.speaker and self.speaker.stop())
@@ -46,8 +98,18 @@ class HUD:
         self.status.pack()
         self.sys_label = tk.Label(left, text="", fg=DIM, bg=BG, font=("Consolas", 9), justify="left")
         self.sys_label.pack(pady=(10, 0))
+        self.engine_label = tk.Label(left, text="", fg=CYAN, bg=BG, font=("Consolas", 9, "bold"))
+        self.engine_label.pack(pady=(6, 0))
+        self.engines_label = tk.Label(left, text="", fg=DIM, bg=BG, font=("Consolas", 9), justify="left")
+        self.engines_label.pack()
         btns = tk.Frame(left, bg=BG)
         btns.pack(side="bottom", fill="x")
+        brain_row = tk.Frame(btns, bg=BG)
+        brain_row.pack(fill="x", pady=3)
+        self.mode_btn = self._button(brain_row, "🧠 BRAIN: AUTO", self.cycle_mode, AMBER)
+        self.mode_btn.pack(side="left", expand=True, fill="x", padx=(0, 3))
+        self.team_btn = self._button(brain_row, "🤝 TEAM: SMART", self.cycle_team, AMBER)
+        self.team_btn.pack(side="left", expand=True, fill="x")
         self.mic_btn = self._button(btns, "🎙  TALK  (Ctrl+Space)", self.listen, GREEN)
         self.mic_btn.pack(fill="x", pady=3)
         row = tk.Frame(btns, bg=BG)
@@ -64,7 +126,8 @@ class HUD:
         self.log.tag_config("you", foreground=GREEN, font=("Consolas", 10, "bold"))
         self.log.tag_config("edith", foreground=CYAN, font=("Consolas", 10, "bold"))
         self.log.tag_config("sys", foreground=AMBER, font=("Consolas", 9))
-        self.log.tag_config("body", spacing3=10)
+        self.log.tag_config("body", spacing3=4)
+        self.log.tag_config("tool", foreground=DIM, font=("Consolas", 9))
         bar = tk.Frame(right, bg=PANEL)
         bar.pack(fill="x", padx=10, pady=10)
         self.entry = tk.Entry(bar, bg=BG, fg=TEXT, insertbackground=CYAN, relief="flat",
@@ -162,11 +225,11 @@ class HUD:
                 "Gemini API key",
                 "Paste your Google AI Studio API key.\n(Get one free at aistudio.google.com/apikey)\n"
                 "It is saved only in EDITH\\.env on this PC.", parent=self.root, show="•")
-            if not key:
-                self.set_state("error", "No API key")
-                self.write("SYSTEM", "No API key. Add GEMINI_API_KEY to EDITH\\.env and restart.")
-                return
-            config.save_env_value("GEMINI_API_KEY", key.strip())
+            if key:
+                config.save_env_value("GEMINI_API_KEY", key.strip())
+            else:
+                self.write("SYSTEM", "No Gemini key: running on OpenRouter/Ollama only. "
+                                     "Add GEMINI_API_KEY to EDITH\\.env for the main brain.")
 
         import tools
         from brain import Brain
@@ -181,24 +244,83 @@ class HUD:
             self.write("SYSTEM", f"Voice output unavailable: {e}")
         try:
             self.brain = Brain()
+            tools.vision = self.brain.describe_image
         except Exception as e:  # noqa: BLE001
             self.set_state("error", "Brain offline")
             self.write("SYSTEM", f"Could not start Gemini: {e}")
             return
         self.set_state("online", "Online")
+        self._sync_mode_btn()
+        self._check_engines()
+        import automation
+        self.scheduler = automation.Scheduler(
+            run=lambda instr: self.ui(lambda: self._handle(f"[Scheduled task] {instr}")),
+            is_busy=lambda: self.busy)
         greeting = f"E.D.I.T.H. online. How can I help, {config.USER_NAME}?"
         self.write("E.D.I.T.H.", greeting)
         if self.speaker:
             self.speaker.say(greeting)
         self._tick_sys()
+        if config.HANDS_FREE:
+            self.start_conversation()        # starts listening once the greeting has been spoken
+        else:
+            self._sync_mic_btn()
 
     def _tick_sys(self) -> None:
         import psutil
         b = psutil.sensors_battery()
         bat = f"{b.percent:.0f}%{' ⚡' if b.power_plugged else ''}" if b else "n/a"
         self.sys_label.config(text=f"CPU {psutil.cpu_percent():>3.0f}%   RAM {psutil.virtual_memory().percent:>3.0f}%"
-                                   f"   BAT {bat}\nMODEL {config.MODEL}")
+                                   f"   BAT {bat}")
         self.root.after(3000, self._tick_sys)
+
+    def _check_engines(self) -> None:
+        """Every 15 s, check which brains are reachable (in the background)."""
+        def work():
+            from providers import online
+            is_online = online()
+            if (not is_online and getattr(self, "_was_online", True)) or \
+                    (self.brain.mode in ("local", "ollama") and not getattr(self, "_warmed", False)):
+                self._warmed = True
+                self.brain.warm_up_local()      # internet just dropped: get the local brain ready
+            self._was_online = is_online
+            st = self.brain.status()
+            names = {"gemini": "Gemini", "qwen": "Qwen", "groq": "Groq", "openrouter": "OpenRouter",
+                     "nvidia": "NVIDIA", "ollama": "Qwen", "deepseek": "DeepSeek", "lmstudio": "LMStudio"}
+            p = self.brain.providers
+            cloud = [k for k in p if p[k].cloud]
+            local = [k for k in p if not p[k].cloud]
+            line = lambda keys: "  ".join(f"{'●' if st[k] else '○'}{names.get(k, k)}" for k in keys)  # noqa: E731
+            text = f"CLOUD  {line(cloud[:3])}\n       {line(cloud[3:])}\nLOCAL  {line(local)}"
+            self.ui(lambda: self.engines_label.config(text=text, fg=CYAN if any(st.values()) else RED))
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(15000, self._check_engines)
+
+    def cycle_mode(self) -> None:
+        if not self.brain or self.busy:
+            return
+        from brain import MODES
+        p = self.brain.providers
+        modes = [m for m in MODES if m in ("auto", "cloud", "local")
+                 or (m in p and (not p[m].cloud or m == "gemini" or getattr(p[m], "api_key", "")))]
+        nxt = modes[(modes.index(self.brain.mode) + 1) % len(modes)]
+        self.write("SYSTEM", self.brain.set_mode(nxt))
+        self._sync_mode_btn()
+
+    def _sync_mode_btn(self) -> None:
+        self.mode_btn.config(text=f"🧠 BRAIN: {self.brain.mode.upper()}")
+        self.team_btn.config(text=f"🤝 TEAM: {self.brain.team.upper()}")
+
+    def cycle_team(self) -> None:
+        if not self.brain or self.busy:
+            return
+        from brain import TEAM_MODES
+        nxt = TEAM_MODES[(TEAM_MODES.index(self.brain.team) + 1) % len(TEAM_MODES)]
+        msg = {"smart": "Engines race on quick questions and hold a council on deep ones.",
+               "max": "Council on every reasoning and coding request: strongest answers, uses more quota.",
+               "off": "One engine at a time: saves quota."}[nxt]
+        self.write("SYSTEM", self.brain.set_team(nxt) + " " + msg)
+        self._sync_mode_btn()
 
     def send_text(self) -> None:
         text = self.entry.get().strip()
@@ -207,19 +329,55 @@ class HUD:
         self.entry.delete(0, "end")
         self._handle(text)
 
+    def _append(self, text: str, tag: str = "body") -> None:
+        def _do():
+            self.log.config(state="normal")
+            self.log.insert("end", text, tag)
+            self.log.config(state="disabled")
+            self.log.see("end")
+        self.ui(_do)
+
     def _handle(self, text: str) -> None:
         self.write("YOU", text)
         self.busy = True
         self.set_state("thinking", "Thinking…")
         if self.speaker:
             self.speaker.stop()
+        speech = SentenceSpeaker(self.speaker)
+        started = [False]
+
+        def on_text(delta: str) -> None:
+            if not started[0]:
+                started[0] = True
+                self._append("E.D.I.T.H.\n", "edith")
+                self.ui(lambda: self.set_state("thinking", "Responding…"))
+            self._append(delta)
+            speech.feed(delta)
+
+        def on_tool(name: str, args: dict) -> None:
+            shown = ", ".join(f"{k}={str(v)[:60]!r}" for k, v in args.items())
+            self._append(f"\n⚙ {name}({shown})\n", "tool")
+            self.ui(lambda: self.set_state("thinking", name.replace("_", " ")))
+
+        def on_status(msg: str) -> None:
+            self._append(f"\n{msg}\n", "sys")
 
         def work():
+            import time
+            t0, engine = time.time(), [""]
             try:
-                reply = self.brain.ask(text)
-                self.write("E.D.I.T.H.", reply)
-                if self.speaker:
-                    self.speaker.say(reply)
+                def on_engine(label: str) -> None:
+                    engine[0] = label
+                    self.ui(lambda: self.engine_label.config(text=f"⚡ {label}"))
+                reply = self.brain.ask(text, on_text=on_text, on_tool=on_tool,
+                                       on_status=on_status, on_engine=on_engine)
+                if not started[0]:
+                    self.write("E.D.I.T.H.", reply)
+                    speech.feed(reply)
+                else:
+                    self._append("\n")
+                self._append(f"⏱ {time.time() - t0:.1f}s · {engine[0]}\n\n", "tool")
+                speech.flush()
                 self.ui(lambda: self.set_state("online", "Online"))
             except Exception as e:  # noqa: BLE001
                 self.write("SYSTEM", f"Error: {e}")
@@ -228,35 +386,91 @@ class HUD:
                 self.busy = False
         threading.Thread(target=work, daemon=True).start()
 
+    # ------------------------------------------------- hands-free voice ---
     def listen(self) -> None:
-        if self.busy or not self.brain:
-            return
-        self.busy = True
-        if self.speaker:
-            self.speaker.stop()
-        self.set_state("listening", "Listening…")
+        """Ctrl+Space / TALK button: switch conversation mode on or off."""
+        if self.conversing:
+            self.stop_conversation()
+        else:
+            self.start_conversation()
 
-        def work():
+    def start_conversation(self) -> None:
+        if self.conversing or not self.brain:
+            return
+        self.conversing = True
+        self._sync_mic_btn()
+        threading.Thread(target=self._converse_loop, daemon=True).start()
+
+    def stop_conversation(self) -> None:
+        self.conversing = False
+        self.level = 0
+        self._sync_mic_btn()
+        if not self.busy:
+            self.set_state("online", "Online")
+
+    def _sync_mic_btn(self) -> None:
+        def _do():
+            if self.conversing:
+                self.mic_btn.config(text="🎙  CONVERSATION ON  ·  Ctrl+Space to stop", fg=GREEN,
+                                    highlightbackground=GREEN)
+            else:
+                self.mic_btn.config(text="🎙  START TALKING  (Ctrl+Space)", fg=DIM, highlightbackground=DIM)
+        self.ui(_do)
+
+    def _converse_loop(self) -> None:
+        """Listen → answer → listen again, until the user says stop or switches it off.
+        Waits for E.D.I.T.H. to finish speaking first, so she never hears herself."""
+        import time
+        from voice import record_utterance
+        idle_since = time.time()
+        idle_limit = config.IDLE_MINUTES * 60
+        while self.conversing:
+            while self.conversing and (self.busy or (self.speaker and self.speaker.busy())):
+                time.sleep(0.1)
+            if self.speaker:
+                self.speaker.wait_until_quiet()
+            if not self.conversing:
+                break
+            self.ui(lambda: self.set_state("listening", "Listening…"))
             try:
-                from voice import record_utterance
-                wav = record_utterance(level_callback=lambda v: setattr(self, "level", v))
-                self.level = 0
-                if not wav:
-                    self.ui(lambda: self.set_state("online", "Didn't hear anything"))
-                    self.busy = False
-                    return
-                self.ui(lambda: self.set_state("thinking", "Transcribing…"))
-                text = self.brain.transcribe(wav)
-                self.busy = False
-                if text:
-                    self.ui(lambda: self._handle(text))
-                else:
-                    self.ui(lambda: self.set_state("online", "Didn't catch that"))
+                wav = record_utterance(wait_seconds=8,
+                                       level_callback=lambda v: setattr(self, "level", v),
+                                       should_stop=lambda: not self.conversing or self.busy)
             except Exception as e:  # noqa: BLE001
-                self.busy = False
                 self.write("SYSTEM", f"Microphone error: {e}")
                 self.ui(lambda: self.set_state("error", "Mic error"))
-        threading.Thread(target=work, daemon=True).start()
+                self.stop_conversation()
+                return
+            self.level = 0
+            if not wav:
+                if idle_limit and time.time() - idle_since > idle_limit and not self.busy:
+                    msg = "I'll go quiet now. Press Ctrl+Space when you need me."
+                    self.write("E.D.I.T.H.", msg)
+                    if self.speaker:
+                        self.speaker.say(msg)
+                    self.stop_conversation()
+                    return
+                continue
+            self.ui(lambda: self.set_state("thinking", "Transcribing…"))
+            try:
+                text = self.brain.transcribe(wav).strip()
+            except Exception as e:  # noqa: BLE001
+                self.write("SYSTEM", f"Couldn't transcribe: {e}")
+                continue
+            if not text or not self.conversing:
+                continue
+            idle_since = time.time()
+            if _is_stop_phrase(text):
+                self.write("YOU", text)
+                msg = f"Okay, {config.USER_NAME}. Press Ctrl+Space whenever you need me."
+                self.write("E.D.I.T.H.", msg)
+                if self.speaker:
+                    self.speaker.say(msg)
+                self.stop_conversation()
+                return
+            self.busy = True                      # claim now; _handle runs on the UI thread
+            self.ui(lambda t=text: self._handle(t))
+        self.ui(lambda: self.set_state("online", "Online") if not self.busy else None)
 
     def toggle_voice(self) -> None:
         if not self.speaker:

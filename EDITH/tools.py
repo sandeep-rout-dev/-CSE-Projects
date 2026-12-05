@@ -23,6 +23,8 @@ import config
 MEMORY_FILE = config.DATA_DIR / "memory.json"
 NOTES_FILE = config.DATA_DIR / "notes.md"
 SHOTS_DIR = config.DATA_DIR / "screenshots"
+_BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+               "(KHTML, like Gecko) Chrome/130.0 Safari/537.36")
 
 # The HUD replaces these hooks so tools can ask the user and show messages.
 confirm = lambda message: True          # noqa: E731  (message) -> bool
@@ -112,6 +114,12 @@ def set_volume(percent: int) -> str:
     return f"Volume set to about {percent}%."
 
 
+def set_volume_step(up: bool = True) -> str:
+    """Turn the volume up or down a little (about 10%)."""
+    _press(_VK_VOLUME_UP if up else _VK_VOLUME_DOWN, 5)
+    return "Volume changed."
+
+
 def toggle_mute() -> str:
     """Mute or unmute the system sound."""
     _press(_VK_VOLUME_MUTE)
@@ -198,7 +206,7 @@ def read_webpage(url: str) -> str:
     import html
     import re
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": _BROWSER_UA})
         with urllib.request.urlopen(req, timeout=15) as r:
             raw = r.read().decode("utf-8", "ignore")
         raw = re.sub(r"(?is)<(script|style|noscript).*?</\1>", " ", raw)
@@ -242,7 +250,8 @@ def read_text_file(path: str) -> str:
     """Read a text file (code, notes, csv...) and return its contents (first ~8000 characters)."""
     p = Path(path).expanduser()
     try:
-        return p.read_text(encoding="utf-8", errors="ignore")[:8000]
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        return text[:20000] + ("\n…(file truncated)" if len(text) > 20000 else "")
     except Exception as e:  # noqa: BLE001
         return f"Could not read {p}: {e}"
 
@@ -303,10 +312,229 @@ def set_reminder(minutes: float, message: str) -> str:
     return f"Reminder set for {at:%I:%M %p}."
 
 
+# ------------------------------------------------------ agent / coding ---
+
+def list_directory(path: str = "") -> list[str]:
+    """List the files and folders inside a folder (default: the home folder).
+    Folders end with '/'. Shows file sizes. Use this to explore before guessing paths."""
+    p = Path(path).expanduser() if path else Path.home()
+    try:
+        out = []
+        for child in sorted(p.iterdir(), key=lambda c: (not c.is_dir(), c.name.lower()))[:200]:
+            if child.is_dir():
+                out.append(child.name + "/")
+            else:
+                out.append(f"{child.name}  ({child.stat().st_size:,} bytes)")
+        return out or ["(empty folder)"]
+    except Exception as e:  # noqa: BLE001
+        return [f"Could not list {p}: {e}"]
+
+
+def edit_file(path: str, old_text: str, new_text: str) -> str:
+    """Edit a text/code file by replacing an exact snippet `old_text` with `new_text`.
+    old_text must appear exactly once in the file: read the file first and copy it exactly."""
+    p = Path(path).expanduser()
+    try:
+        content = p.read_text(encoding="utf-8")
+    except Exception as e:  # noqa: BLE001
+        return f"Could not read {p}: {e}"
+    count = content.count(old_text)
+    if count != 1:
+        return f"old_text found {count} times in {p}; it must match exactly once. Read the file and retry."
+    p.write_text(content.replace(old_text, new_text, 1), encoding="utf-8")
+    return f"Edited {p}."
+
+
+def search_in_files(text: str, folder: str, file_pattern: str = "*") -> list[str]:
+    """Search for text inside files in a folder (recursively), like grep.
+    file_pattern filters names, e.g. '*.py'. Returns 'path:line: content' matches (max 60)."""
+    root = Path(folder).expanduser()
+    skip = {".git", "node_modules", ".venv", "__pycache__", "venv"}
+    hits, needle = [], text.lower()
+    for f in root.rglob(file_pattern):
+        if any(s in f.parts for s in skip) or not f.is_file() or f.stat().st_size > 2_000_000:
+            continue
+        try:
+            for i, line in enumerate(f.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                if needle in line.lower():
+                    hits.append(f"{f}:{i}: {line.strip()[:200]}")
+                    if len(hits) >= 60:
+                        return hits
+        except Exception:  # noqa: BLE001
+            continue
+    return hits or ["No matches."]
+
+
+def web_search(query: str) -> list[dict]:
+    """Search the web and return the top results (title, url, snippet) for you to read.
+    Follow up with read_webpage on the best result for details."""
+    import html
+    import re
+    url = "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote_plus(query)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": _BROWSER_UA})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            page = r.read().decode("utf-8", "ignore")
+    except Exception as e:  # noqa: BLE001
+        return [{"error": f"Search failed: {e}"}]
+    clean = lambda s: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", s))).strip()  # noqa: E731
+    results = []
+    for block in page.split('class="result__a"')[1:9]:
+        href = re.search(r'href="([^"]+)"', block)
+        title = re.search(r">(.*?)</a>", block, re.S)
+        snippet = re.search(r'class="result__snippet"[^>]*>(.*?)</(?:a|div|td)>', block, re.S)
+        link = html.unescape(href.group(1)) if href else ""
+        m = re.search(r"uddg=([^&]+)", link)
+        link = urllib.parse.unquote(m.group(1)) if m else link
+        if "duckduckgo.com/y.js" in link:      # skip ads
+            continue
+        results.append({"title": clean(title.group(1)) if title else "",
+                        "url": link,
+                        "snippet": clean(snippet.group(1)) if snippet else ""})
+    return results or [{"error": "No results found."}]
+
+
+vision = None  # set by the app: (png_bytes, question) -> str
+
+
+def look_at_screen(question: str = "Describe what is on the screen.") -> str:
+    """Take a screenshot and look at it to answer a question about what is on the user's
+    screen (an error message, a webpage, code, an app...)."""
+    import io
+    from PIL import ImageGrab
+    img = ImageGrab.grab()
+    img.thumbnail((1600, 1600))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    if vision is None:
+        return "Vision is not available."
+    return vision(buf.getvalue(), question)
+
+
+def delete_path(path: str) -> str:
+    """Delete a file or an empty folder (sends it to the Recycle Bin when possible). Asks the user first."""
+    p = Path(path).expanduser()
+    if not p.exists():
+        return f"Not found: {p}"
+    if not _ask(f"Delete this?\n\n{p}"):
+        return "User cancelled."
+    safe = str(p).replace("'", "''")
+    ps = ("Add-Type -AssemblyName Microsoft.VisualBasic; "
+          f"[Microsoft.VisualBasic.FileIO.FileSystem]::{'DeleteDirectory' if p.is_dir() else 'DeleteFile'}"
+          f"('{safe}', 'OnlyErrorDialogs', 'SendToRecycleBin')")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True)
+    return r.stderr.strip() or f"Moved {p} to the Recycle Bin."
+
+
+# ------------------------------------------------------ computer control ---
+
+def type_text(text: str) -> str:
+    """Type text with the keyboard into whatever window/field is focused right now."""
+    import pyautogui
+    pyautogui.write(text, interval=0.01) if text.isascii() else _paste(text)
+    return "Typed."
+
+
+def _paste(text: str) -> None:
+    import pyautogui
+    subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $input"],
+                   input=text, text=True)
+    pyautogui.hotkey("ctrl", "v")
+
+
+def press_keys(keys: str) -> str:
+    """Press a key or shortcut, e.g. 'enter', 'ctrl+c', 'alt+tab', 'ctrl+shift+t', 'win+d', 'f5'.
+    Useful for browser control too: 'ctrl+t' new tab, 'ctrl+w' close tab, 'ctrl+l' address bar,
+    'alt+left' back, 'ctrl+tab' next tab."""
+    import pyautogui
+    parts = [k.strip().lower() for k in keys.replace(" ", "").split("+") if k.strip()]
+    parts = ["winleft" if k in ("win", "windows") else k for k in parts]
+    risky = {("alt", "f4"), ("ctrl", "alt", "delete"), ("ctrl", "w")}
+    if tuple(parts) in risky and not _ask(f"Press {keys}? It may close something."):
+        return "User cancelled."
+    pyautogui.hotkey(*parts)
+    return f"Pressed {keys}."
+
+
+def mouse_click(x: int, y: int, button: str = "left", double: bool = False) -> str:
+    """Click the mouse at screen coordinates (x, y). Use look_at_screen first to find what
+    to click. button: 'left' or 'right'."""
+    import pyautogui
+    pyautogui.click(x=int(x), y=int(y), button=button, clicks=2 if double else 1)
+    return f"Clicked {button} at ({x}, {y})."
+
+
+def scroll_screen(amount: int) -> str:
+    """Scroll the window under the mouse. Positive = up, negative = down (e.g. -5)."""
+    import pyautogui
+    pyautogui.scroll(int(amount) * 100)
+    return "Scrolled."
+
+
+def get_screen_size() -> dict:
+    """Get the screen resolution and current mouse position."""
+    import pyautogui
+    w, h = pyautogui.size()
+    x, y = pyautogui.position()
+    return {"width": w, "height": h, "mouse_x": x, "mouse_y": y}
+
+
+# ------------------------------------------------------------- automation ---
+
+def schedule_task(instruction: str, schedule_type: str, value: str) -> str:
+    """Schedule something for E.D.I.T.H. to do later or repeatedly. `instruction` is what
+    to do, written as a request (e.g. 'tell me the weather in Bhubaneswar').
+    schedule_type and value:
+      'once'     -> value 'YYYY-MM-DD HH:MM' (24h)
+      'daily'    -> value 'HH:MM' (24h), runs every day
+      'interval' -> value number of minutes, e.g. '30'
+    Runs while E.D.I.T.H. is open."""
+    import automation
+    sched = {"once": {"type": "once", "at": value}, "daily": {"type": "daily", "time": value},
+             "interval": {"type": "interval", "minutes": value}}.get(schedule_type)
+    if sched is None:
+        return "schedule_type must be once, daily or interval."
+    try:
+        t = automation.add(instruction, sched)
+    except Exception as e:  # noqa: BLE001
+        return f"Could not schedule: {e}"
+    return f"Scheduled (id {t['id']}). First run: {t['next_run']}."
+
+
+def list_automations() -> list[dict]:
+    """List all scheduled/repeating tasks with their ids and next run time."""
+    import automation
+    return automation.all_tasks() or [{"info": "No automations."}]
+
+
+def cancel_automation(task_id: str) -> str:
+    """Cancel a scheduled task by its id."""
+    import automation
+    return "Cancelled." if automation.remove(task_id) else "No task with that id."
+
+
+expert = None  # set by the brain: (question, kind) -> str
+
+
+def ask_expert(question: str, expert_type: str = "any") -> str:
+    """Ask another AI engine on the team for a second opinion. expert_type: 'coder'
+    (code problems), 'reasoner' (logic, maths, decisions), 'fast' (quick facts) or 'any'.
+    Include all the context the expert needs in the question; it can't see this chat or the
+    computer, so treat its answer as an opinion and verify facts with your own tools."""
+    if expert is None:
+        return "No experts available."
+    return expert(question, expert_type)
+
+
 ALL_TOOLS = [
+    ask_expert,
+    type_text, press_keys, mouse_click, scroll_screen, get_screen_size,
+    schedule_task, list_automations, cancel_automation,
+    list_directory, read_text_file, edit_file, write_text_file, search_in_files, delete_path,
+    web_search, look_at_screen,
     get_system_status, open_app, close_app, list_running_apps, set_volume, toggle_mute,
     media_control, take_screenshot, lock_computer, run_powershell,
     open_website, google_search, play_youtube, get_weather, read_webpage,
-    find_files, open_path, read_text_file, write_text_file,
+    find_files, open_path,
     add_note, read_notes, remember, forget, set_reminder,
 ]

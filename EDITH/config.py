@@ -32,7 +32,14 @@ def save_env_value(key: str, value: str) -> None:
 _load_env()
 
 USER_NAME = os.environ.get("EDITH_USER_NAME", "Boss")
-MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
+# Brain routing: auto / cloud / local, or pin one engine (see brain.MODES).
+# Engine keys and models (GROQ_API_KEY, OLLAMA_MODEL, ...) are read in brain.build_engines().
+BRAIN_MODE = os.environ.get("EDITH_BRAIN", "auto").lower()
+# Hands-free: start a continuous conversation when E.D.I.T.H. opens (on/off).
+HANDS_FREE = os.environ.get("EDITH_HANDS_FREE", "on").lower() != "off"
+# Go quiet after this many minutes with nobody speaking (0 = never).
+IDLE_MINUTES = float(os.environ.get("EDITH_IDLE_MINUTES", "10") or 0)
 VOICE_ENABLED = os.environ.get("EDITH_VOICE", "on").lower() != "off"
 # "ask" = confirm risky actions (run commands, close apps, write files); "auto" = never ask.
 CONFIRM_MODE = os.environ.get("EDITH_CONFIRM", "ask").lower()

@@ -4,3 +4,4 @@ pillow
 sounddevice
 numpy
 pywin32
+pyautogui
