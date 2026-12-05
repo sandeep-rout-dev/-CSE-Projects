@@ -1,6 +1,6 @@
 # E.D.I.T.H. — personal AI assistant for Windows
 
-**Version 3.1.3 "Explorer"** (5 Dec 2026) · see [CHANGELOG.md](CHANGELOG.md)
+**Version 3.1.4 "Explorer"** (5 Dec 2026) · see [CHANGELOG.md](CHANGELOG.md)
 
 A voice-controlled desktop assistant with a sci-fi HUD. It routes each request to the
 best of eight AI engines, cloud or local, and acts on your PC.

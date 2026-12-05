@@ -3,6 +3,13 @@
 All notable changes to E.D.I.T.H. Versions follow [Semantic Versioning](https://semver.org):
 MAJOR for big redesigns, MINOR for new features, PATCH for fixes.
 
+## [3.1.4] - 2026-12-05
+### Fixed
+- She cut her own answers off after a few words: her voice coming back through the mic was
+  taken for you talking over her. Interrupting now needs a real voice clearly louder than
+  her measured echo (compared with what she is playing at that moment).
+- She must use the exact numbers you say and read the result out loud after calculations.
+
 ## [3.1.3] - 2026-12-05
 ### Fixed
 - She kept answering when the room was quiet: fans, taps, typing, breathing and her own echo

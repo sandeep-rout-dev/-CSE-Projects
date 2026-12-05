@@ -72,6 +72,10 @@ You are talking out loud with {user} in real time, like a quick phone call.
   One or two short sentences; go longer only when {user} asks for detail.
 - When you need a tool, say ONE quick word first ("Checking." / "On it."), then call the
   tool, then give the answer in a sentence.
+- Numbers, names and text {user} gives you: use exactly what was said (15 is not 50). If a
+  number is unclear, ask. After a calculation or typing numbers, say the result out loud.
+- When you do a task, say what you did and the result in a full sentence; don't stop after
+  a couple of words.
 - Never claim you can't know something a tool can check (time, battery, weather, files,
   web): use the tool.
 - The internet: use Google Search for anything current or factual you're not sure of
@@ -108,6 +112,7 @@ class LiveVoice:
         self.ack_lang = _ack_language("", "en")
         self._heard = ""                        # what Google heard you say this turn
         self._acks: dict = {}                   # (voice, lang) → recorded acknowledgements
+        self._spk_hist = deque(maxlen=40)       # (time, level) of what she played recently
         self._last_ack = -1
 
     # ------------------------------------------------------------ public ---
@@ -223,6 +228,7 @@ class LiveVoice:
     # Smooth playback: Google streams her voice in uneven bursts and sometimes slower than she
     # speaks it, so playing every chunk the moment it lands made her voice break up. Start (and,
     # after running dry mid-sentence, resume) only with a small cushion of audio queued.
+    _spk_hist: deque = deque(maxlen=40)         # (time, level) of what she played recently
     _holding = True                             # waiting for the cushion before playing
     _hold_since = 0.0
     _underruns = 0                              # mid-answer gaps (logged per answer)
@@ -252,11 +258,13 @@ class LiveVoice:
                 elif not self._buf and not self._generating:
                     self._holding = True                        # next answer starts with a cushion
         if chunk:
-            self._last_play = time.time()
+            self._last_play = now
             a = np.frombuffer(chunk, dtype=np.int16)
-            self.out_level = float(np.sqrt(np.mean(a.astype(np.float32) ** 2))) / 6000
+            spk = float(np.sqrt(np.mean(a.astype(np.float32) ** 2)))
+            self.out_level = spk / 6000
         else:
-            self.out_level = 0.0
+            spk, self.out_level = 0.0, 0.0
+        self._spk_hist.append((now, spk))           # what she's playing, for the echo check
         if len(chunk) < need:
             chunk += bytes(need - len(chunk))
         outdata[:] = np.frombuffer(chunk, dtype=np.int16).reshape(-1, 1)
@@ -414,7 +422,8 @@ class LiveVoice:
         recent = deque(maxlen=150)              # 3 s of quiet levels → the room's noise floor
         noise = 150.0
         talk = deque(maxlen=3)                  # "something started": 2 of 3 frames clearly above it
-        barge = deque(maxlen=6)                 # talking over her: 4 of 6 frames well above her echo
+        barge = deque(maxlen=7)                 # talking over her: 5 of 7 voiced frames above her echo
+        echo = deque(maxlen=250)                # mic level ÷ her playback level while she talks
         active, t_start, quiet_since = False, 0.0, 0.0
         cand: list = []                         # a sound being checked: is it a voice?
         cand_rms: list = []                     # its loud frames' levels
@@ -478,10 +487,20 @@ class LiveVoice:
                         lead.append(data)
                     continue
                 talk.clear()
-                barge.append(config.BARGE_IN and rms > max(600.0, noise * 3.0))
-                if sum(barge) < 4:
+                # Talking over her: her own voice comes back through the mic too (that's what
+                # cut her off mid-answer). Learn how loud her echo is relative to what she's
+                # playing, and only count a frame as you when it's a voice clearly above that.
+                spk = max((v for t_, v in list(self._spk_hist) if now - t_ < 0.25), default=0.0)
+                if spk > 300:
+                    echo.append(rms / spk)
+                gain = float(np.percentile(echo, 90)) if len(echo) >= 25 else 1.0   # cautious until measured
+                over = rms > max(600.0, noise * 3.0, spk * gain * 2.5)
+                barge.append(config.BARGE_IN and over and _voicing(a) >= VOICED_MIN)
+                if sum(barge) < 5:
                     lead.append(data)
                     continue
+                if config.LIVE_DEBUG:
+                    _log(f"[barge] mic {rms:.0f} vs her playback {spk:.0f} (echo gain {gain:.2f})")
                 over_her = True
                 cand = [data]
             # ---- your turn starts: the 0.3 s before the sound, the sound so far, then live audio
