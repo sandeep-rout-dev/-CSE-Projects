@@ -1,0 +1,14 @@
+google-genai>=3.7
+psutil
+pillow
+sounddevice
+numpy
+pywin32
+pyautogui
+pywebview
+edge-tts
+pypdf
+fpdf2
+python-docx
+openpyxl
+langdetect
