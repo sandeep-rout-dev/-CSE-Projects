@@ -54,14 +54,16 @@
   .iconbtn.unread .badge-dot { display: block; }
 
   /* telemetry corners */
-  .telemetry { position: absolute; left: 24px; bottom: 112px; z-index: 2; font: 11px/1.9 var(--mono); color: var(--faint); letter-spacing: .08em; pointer-events: none; }
+  .telemetry { position: absolute; left: 24px; bottom: var(--dock-space, 112px); z-index: 2; font: 11px/1.9 var(--mono); color: var(--faint); letter-spacing: .08em; pointer-events: none; }
   .telemetry b { color: var(--muted); font-weight: 400; }
-  .engine { position: absolute; right: 24px; bottom: 112px; z-index: 2; font: 11px/1.9 var(--mono); color: var(--faint); letter-spacing: .08em; text-align: right; pointer-events: none; }
+  .engine { position: absolute; right: 24px; bottom: var(--dock-space, 112px); z-index: 2; font: 11px/1.9 var(--mono); color: var(--faint); letter-spacing: .08em; text-align: right; pointer-events: none; }
   .app.chat-open .telemetry, .app.chat-open .engine { opacity: 0; }       /* stage is narrower: keep captions clear */
   .telemetry, .engine { transition: opacity .3s; }
 
   /* captions under the core */
-  .center { position: absolute; left: 0; right: 0; top: 66%; display: flex; flex-direction: column; align-items: center; gap: 10px; z-index: 2; padding: 0 40px; pointer-events: none; }
+  /* Anchored just above the typing bar (--dock-space is measured by script) and growing upward,
+     so a long reply or the suggestions can never slide under the bar. */
+  .center { position: absolute; left: 0; right: 0; bottom: var(--dock-space, 130px); display: flex; flex-direction: column; align-items: center; gap: 10px; z-index: 2; padding: 0 40px; pointer-events: none; max-height: 48%; justify-content: flex-end; }
   .state { font: 600 12px var(--mono); letter-spacing: .5em; text-transform: uppercase; color: var(--accent); text-shadow: 0 0 18px currentColor; transition: color .3s; }
   .youcap { max-width: 760px; text-align: center; color: var(--muted); font-size: 15px; min-height: 22px; transition: opacity .3s; }
   .youcap .tag { color: var(--faint); font: 11px var(--mono); letter-spacing: .14em; margin-right: 8px; }
@@ -72,6 +74,12 @@
   .suggest.hide { opacity: 0; pointer-events: none; }
   .chip { padding: 7px 14px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; color: var(--muted); transition: all .2s; }
   .chip:hover { color: var(--text); border-color: rgba(94,234,212,.4); }
+  @media (max-height: 760px) {                 /* laptop-height windows: tighter captions */
+    .center { gap: 6px; }
+    .edithcap { font-size: 19px; min-height: 0; -webkit-line-clamp: 2; }
+    .suggest .chip:nth-child(n+4) { display: none; }
+  }
+  @media (max-height: 600px) { .suggest { display: none; } .youcap { font-size: 13px; } }
 
   /* bottom dock */
   .dock { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(720px, calc(100% - 48px)); z-index: 4; }
@@ -703,7 +711,19 @@ $("#voices").onclick = (e) => {
   if (li) { document.querySelectorAll("#voices li").forEach((x) => x.classList.toggle("on", x === li)); call(live ? "set_live_voice" : "set_voice_name", li.dataset.k); }
 };
 $("#engineseg").onclick = (e) => { const b = e.target.closest("button"); if (b) call("set_voice_engine", b.dataset.v); };
-$("#speedseg").onclick = (e) => { const b = e.target.closest("button"); if (b) call("set_speech_speed", parseFloat(b.dataset.v)); };
+/* Keep captions and corner read-outs above the typing bar, however tall it gets (attached files). */
+(() => {
+  const dock = document.querySelector(".dock");
+  const fit = () => {
+    const box = dock.offsetParent;
+    if (box) document.documentElement.style.setProperty("--dock-space", (box.clientHeight - dock.offsetTop + 16) + "px");
+  };
+  new ResizeObserver(fit).observe(dock);
+  new MutationObserver(fit).observe(dock, { childList: true, subtree: true });   // files added/removed
+  window.addEventListener("resize", fit);
+  fit();
+})();
+$("#speedseg").onclick =(e) => { const b = e.target.closest("button"); if (b) call("set_speech_speed", parseFloat(b.dataset.v)); };
 function openDrawer(show) { $("#drawer").classList.toggle("show", show); $("#scrim").classList.toggle("show", show); if (show) call("get_memory").then(renderMemory); }
 $("#opensettings").onclick = () => openDrawer(true);
 $("#closesettings").onclick = $("#scrim").onclick = () => openDrawer(false);

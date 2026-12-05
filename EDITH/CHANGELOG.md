@@ -3,6 +3,12 @@
 All notable changes to E.D.I.T.H. Versions follow [Semantic Versioning](https://semver.org):
 MAJOR for big redesigns, MINOR for new features, PATCH for fixes.
 
+## [3.1.1] - 2026-12-05
+### Fixed
+- The caption area (status, "You said", her reply, suggestions) overlapped the typing bar on
+  laptop-height windows. It is now anchored above the bar, grows upward and moves up when
+  files are attached; short windows get a smaller, two-line caption.
+
 ## [3.1.0] "Explorer" - 2026-12-05
 ### Added
 - **Internet access**: Google Search built into live voice conversations for news, prices
