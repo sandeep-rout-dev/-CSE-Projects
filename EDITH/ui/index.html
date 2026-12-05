@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E.D.I.T.H.</title>
+<style>
+  :root {
+    --bg: #04060c;
+    --panel: rgba(255, 255, 255, 0.035);
+    --panel-2: rgba(255, 255, 255, 0.065);
+    --glass: rgba(10, 14, 26, 0.72);
+    --line: rgba(255, 255, 255, 0.08);
+    --text: #e8ecf5;
+    --muted: #8a93a8;
+    --faint: #5b6478;
+    --accent: #5eead4;
+    --accent-2: #a78bfa;
+    --danger: #f87171;
+    --ok: #34d399;
+    --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --mono: "Cascadia Code", "Consolas", monospace;
+    --chat-w: 420px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.6 var(--font); overflow: hidden; user-select: none; }
+  button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+  ::selection { background: rgba(94, 234, 212, 0.25); }
+
+  /* ================= layout ================= */
+  .app { position: fixed; inset: 0; display: grid; grid-template-columns: 1fr 0; transition: grid-template-columns .35s cubic-bezier(.2,.8,.2,1); }
+  .app.chat-open { grid-template-columns: 1fr var(--chat-w); }
+  .stage { position: relative; overflow: hidden; min-width: 0; }
+  #core { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+  /* top HUD bar */
+  .top { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 14px; padding: 18px 22px; z-index: 3; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand .name { font: 600 15px var(--display); letter-spacing: .42em; }
+  .brand .ver { font: 10px var(--mono); color: var(--faint); letter-spacing: .1em; border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; }
+  .status { display: flex; align-items: center; gap: 8px; font: 11px var(--mono); color: var(--muted); letter-spacing: .08em; text-transform: uppercase; }
+  .status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+  .status .dot.off { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
+  .spacer { flex: 1; }
+  .clock { font: 300 13px var(--mono); color: var(--muted); letter-spacing: .12em; }
+  .iconbtn { position: relative; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; color: var(--muted);
+    background: var(--panel); border: 1px solid var(--line); transition: all .2s; }
+  .iconbtn:hover { color: var(--text); border-color: rgba(255,255,255,.18); }
+  .iconbtn.on { color: var(--accent); border-color: rgba(94,234,212,.45); background: rgba(94,234,212,.08); }
+  .iconbtn svg { width: 18px; height: 18px; }
+  .iconbtn .badge-dot { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: none; }
+  .iconbtn.unread .badge-dot { display: block; }
+
+  /* telemetry corners */
+  .telemetry { position: absolute; left: 24px; bottom: 112px; z-index: 2; font: 11px/1.9 var(--mono); color: var(--faint); letter-spacing: .08em; pointer-events: none; }
+  .telemetry b { color: var(--muted); font-weight: 400; }
+  .engine { position: absolute; right: 24px; bottom: 112px; z-index: 2; font: 11px/1.9 var(--mono); color: var(--faint); letter-spacing: .08em; text-align: right; pointer-events: none; }
+  .app.chat-open .telemetry, .app.chat-open .engine { opacity: 0; }       /* stage is narrower: keep captions clear */
+  .telemetry, .engine { transition: opacity .3s; }
+
+  /* captions under the core */
+  .center { position: absolute; left: 0; right: 0; top: 66%; display: flex; flex-direction: column; align-items: center; gap: 10px; z-index: 2; padding: 0 40px; pointer-events: none; }
+  .state { font: 600 12px var(--mono); letter-spacing: .5em; text-transform: uppercase; color: var(--accent); text-shadow: 0 0 18px currentColor; transition: color .3s; }
+  .youcap { max-width: 760px; text-align: center; color: var(--muted); font-size: 15px; min-height: 22px; transition: opacity .3s; }
+  .youcap .tag { color: var(--faint); font: 11px var(--mono); letter-spacing: .14em; margin-right: 8px; }
+  .edithcap { max-width: 820px; text-align: center; font: 400 22px/1.45 var(--display); color: var(--text); min-height: 64px;
+    text-shadow: 0 2px 24px rgba(0,0,0,.6); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .edithcap .more { color: var(--accent); font-size: 14px; }
+  .suggest { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; pointer-events: auto; transition: opacity .4s; }
+  .suggest.hide { opacity: 0; pointer-events: none; }
+  .chip { padding: 7px 14px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; color: var(--muted); transition: all .2s; }
+  .chip:hover { color: var(--text); border-color: rgba(94,234,212,.4); }
+
+  /* bottom dock */
+  .dock { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(720px, calc(100% - 48px)); z-index: 4; }
+  .tray { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  .tray:empty { display: none; }
+  .bar { display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 999px; background: var(--glass);
+    border: 1px solid var(--line); backdrop-filter: blur(14px); box-shadow: 0 18px 60px rgba(0,0,0,.45); transition: border-color .2s, box-shadow .2s; }
+  .bar:focus-within { border-color: rgba(94,234,212,.4); box-shadow: 0 18px 60px rgba(0,0,0,.45), 0 0 0 4px rgba(94,234,212,.07); }
+  .bar input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--text); font: 15px var(--font); padding: 10px 4px; }
+  .bar input::placeholder { color: var(--faint); }
+  .round { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); flex: none; transition: all .2s; }
+  .round:hover { color: var(--text); background: var(--panel-2); }
+  .round svg { width: 19px; height: 19px; }
+  .mic { position: relative; }
+  .mic.on { color: #04060c; background: linear-gradient(135deg, var(--ok), var(--accent)); }
+  .mic.on::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid rgba(52,211,153,.5); animation: ping 1.6s ease-out infinite; }
+  @keyframes ping { from { transform: scale(.9); opacity: 1; } to { transform: scale(1.35); opacity: 0; } }
+  .send { color: #04060c; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+  .send:disabled { opacity: .3; cursor: default; }
+  .hint { text-align: center; margin-top: 8px; font: 11px var(--mono); color: var(--faint); letter-spacing: .06em; }
+  .hint kbd { font: inherit; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
+
+  /* ================= chat panel ================= */
+  .chat { position: relative; min-width: 0; display: flex; flex-direction: column; background: rgba(8, 11, 20, 0.92);
+    border-left: 1px solid var(--line); overflow: hidden; }
+  .chat header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 18px 16px 10px; }
+  .chat header h3 { margin: 0; font: 600 12px var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .chat header .iconbtn { flex: none; }
+  .log { flex: 1; overflow-y: auto; padding: 6px 20px 120px; user-select: text; }
+  .log::-webkit-scrollbar { width: 8px; }
+  .log::-webkit-scrollbar-thumb { background: rgba(255,255,255,.08); border-radius: 8px; }
+  .log .empty { color: var(--faint); text-align: center; margin-top: 40px; font-size: 13px; }
+  .msg { margin: 14px 0; animation: rise .3s ease both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .msg.user { display: flex; flex-direction: column; align-items: flex-end; }
+  .msg.user .bubble { max-width: 88%; padding: 8px 14px; border-radius: 16px 16px 4px 16px; font-size: 14px;
+    background: linear-gradient(135deg, rgba(94,234,212,.15), rgba(167,139,250,.15)); border: 1px solid var(--line); white-space: pre-wrap; }
+  .msg.ai { display: grid; grid-template-columns: 22px 1fr; gap: 10px; font-size: 14px; }
+  .avatar { width: 22px; height: 22px; border-radius: 50%; margin-top: 3px;
+    background: radial-gradient(circle at 35% 30%, #c4fff4, #5eead4 35%, #8b5cf6 80%); box-shadow: 0 0 12px rgba(94,234,212,.4); }
+  .body { min-width: 0; }
+  .text p { margin: 0 0 8px; } .text p:last-child { margin-bottom: 0; }
+  .text ul, .text ol { margin: 4px 0 8px; padding-left: 20px; }
+  .text code { font: 12.5px var(--mono); background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
+  .text pre { background: #060912; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-x: auto; margin: 6px 0 10px; }
+  .text pre code { background: none; padding: 0; font-size: 12.5px; line-height: 1.55; }
+  .text a { color: var(--accent); text-decoration: none; }
+  .text strong { color: #fff; }
+  .cursor { display: inline-block; width: 6px; height: 14px; background: var(--accent); margin-left: 2px; vertical-align: -2px; border-radius: 2px; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .typing { display: inline-flex; gap: 4px; padding: 5px 0; }
+  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: bounce 1.2s infinite; }
+  .typing i:nth-child(2) { animation-delay: .15s; } .typing i:nth-child(3) { animation-delay: .3s; }
+  @keyframes bounce { 0%, 60%, 100% { opacity: .3; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
+  .tools { margin-bottom: 6px; }
+  .tools summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted);
+    padding: 2px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); }
+  .tools summary::-webkit-details-marker { display: none; }
+  .tools summary .spin { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--accent); border-top-color: transparent; animation: spin .8s linear infinite; }
+  .tools.done summary .spin { display: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .tools ul { margin: 5px 0 2px; padding: 0 0 0 4px; list-style: none; font: 11.5px var(--mono); color: var(--faint); }
+  .tools li { padding: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta { font-size: 11px; color: var(--faint); margin-top: 4px; opacity: 0; transition: opacity .2s; }
+  .msg.ai:hover .meta { opacity: 1; }
+  .note { text-align: center; margin: 12px 0; }
+  .note span { font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); padding: 3px 11px; border-radius: 999px; }
+  .note.err span { color: #fecaca; border-color: rgba(248,113,113,.35); background: rgba(248,113,113,.08); }
+  .heard { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-right: 7px; vertical-align: -3px; border-radius: 50%; background: rgba(52,211,153,.18); color: var(--ok); }
+  .heard svg { width: 10px; height: 10px; }
+
+  /* files */
+  .att { position: relative; display: flex; align-items: center; gap: 8px; max-width: 230px; padding: 5px 28px 5px 5px;
+    border-radius: 12px; background: var(--glass); border: 1px solid var(--line); font-size: 12.5px; backdrop-filter: blur(10px); animation: rise .25s ease both; }
+  .att img, .badge { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; flex: none; }
+  .att .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; max-width: 150px; }
+  .att .sz { display: block; color: var(--faint); font-size: 11px; }
+  .att .x { position: absolute; top: 3px; right: 6px; color: var(--faint); font-size: 16px; line-height: 1; }
+  .att .x:hover { color: var(--danger); }
+  .att.loading { opacity: .55; }
+  .badge { display: grid; place-items: center; font: 700 10px var(--mono); letter-spacing: .04em; color: #fff; }
+  .badge.pdf { background: #dc2626; } .badge.word { background: #2563eb; } .badge.excel { background: #16a34a; }
+  .badge.slides { background: #ea580c; } .badge.zip { background: #6b7280; } .badge.file { background: #475569; } .badge.image { background: #7c3aed; }
+  .ufiles { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-bottom: 5px; }
+  .ufiles img { max-width: 200px; max-height: 140px; border-radius: 10px; border: 1px solid var(--line); }
+  .ufiles .att { padding-right: 10px; }
+  .fcard { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; padding: 9px; border-radius: 12px;
+    background: var(--panel-2); border: 1px solid var(--line); animation: rise .3s ease both; }
+  .fcard.img { flex-direction: column; align-items: stretch; }
+  .fcard.img img { width: 100%; max-height: 220px; object-fit: contain; border-radius: 8px; background: #000; }
+  .fcard .info { flex: 1; min-width: 0; }
+  .fcard .nm { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fcard .sz { font-size: 11px; color: var(--muted); }
+  .fcard .acts { display: flex; gap: 6px; }
+  .fcard.img .row2 { display: flex; align-items: center; gap: 10px; }
+  .fbtn { padding: 5px 10px; border-radius: 8px; font-size: 12px; background: rgba(94,234,212,.14); color: var(--accent); border: 1px solid rgba(94,234,212,.3); }
+  .fbtn.ghost { background: none; color: var(--muted); border-color: var(--line); }
+  .dropzone { position: fixed; inset: 12px; z-index: 30; border-radius: 22px; border: 2px dashed rgba(94,234,212,.6); background: rgba(4,6,12,.84);
+    backdrop-filter: blur(3px); display: grid; place-items: center; opacity: 0; pointer-events: none; transition: opacity .15s; }
+  .dropzone.show { opacity: 1; }
+  .dropzone div { display: grid; justify-items: center; gap: 8px; font-size: 20px; font-weight: 600; }
+  .dropzone svg { width: 46px; height: 46px; color: var(--accent); }
+  .dropzone span { font-size: 13px; font-weight: 400; color: var(--muted); }
+
+  /* ================= settings drawer ================= */
+  .scrim { position: fixed; inset: 0; background: rgba(3,5,10,.55); backdrop-filter: blur(2px); opacity: 0; pointer-events: none; transition: opacity .25s; z-index: 10; }
+  .scrim.show { opacity: 1; pointer-events: auto; }
+  .drawer { position: fixed; top: 0; right: 0; height: 100%; width: 400px; max-width: 94vw; z-index: 11; background: #0a0e19;
+    border-left: 1px solid var(--line); transform: translateX(100%); transition: transform .3s cubic-bezier(.2,.8,.2,1); display: flex; flex-direction: column; }
+  .drawer.show { transform: none; }
+  .drawer header { display: flex; justify-content: space-between; align-items: center; padding: 18px 20px; border-bottom: 1px solid var(--line); }
+  .drawer header h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  .drawer .content { overflow-y: auto; padding: 4px 20px 24px; }
+  .sect { padding: 16px 0; border-bottom: 1px solid var(--line); }
+  .sect:last-child { border-bottom: 0; }
+  .sect h4 { margin: 0 0 4px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .sect p.help { margin: 0 0 10px; font-size: 12.5px; color: var(--faint); }
+  .seg { display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; }
+  .seg button { flex: 1; padding: 7px 0; border-radius: 9px; font-size: 13px; color: var(--muted); transition: all .2s; }
+  .seg button.on { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+  select { width: 100%; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: var(--panel); color: var(--text); border: 1px solid var(--line); font: 13px var(--font); }
+  select option { background: #0a0e19; }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; font-size: 14px; gap: 12px; }
+  .row small { display: block; color: var(--faint); font-size: 12px; }
+  .switch { width: 40px; height: 22px; border-radius: 999px; background: var(--panel-2); position: relative; transition: background .2s; flex: none; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #cbd5e1; transition: transform .2s; }
+  .switch.on { background: rgba(94,234,212,.55); }
+  .switch.on::after { transform: translateX(18px); background: #fff; }
+  .voices { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+  .voices li { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); cursor: pointer; }
+  .voices li.on { border-color: rgba(94,234,212,.55); background: rgba(94,234,212,.07); }
+  .voices .vn { font-size: 14px; font-weight: 600; min-width: 62px; }
+  .voices .vd { font-size: 12px; color: var(--muted); flex: 1; }
+  .voices .play { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--panel-2); flex: none; }
+  .voices .play svg { width: 12px; height: 12px; }
+  .engines { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; font-size: 13px; }
+  .engines .h { grid-column: 1 / -1; font-size: 11px; color: var(--faint); letter-spacing: .1em; text-transform: uppercase; margin-top: 6px; }
+  .engines span::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; background: var(--faint); vertical-align: 1px; }
+  .engines span.ok::before { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .engines span:not(.ok) { color: var(--faint); }
+  .mem { list-style: none; margin: 0; padding: 0; }
+  .mem li { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 8px 10px; margin-bottom: 6px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+  .mem li button { color: var(--faint); font-size: 16px; line-height: 1; padding: 0 2px; }
+  .mem li button:hover { color: var(--danger); }
+  .btn { padding: 9px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); font-size: 13px; }
+  .btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #04060c; border: 0; font-weight: 600; }
+  .keys { font-size: 13px; color: var(--muted); display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; }
+  .keys kbd { font: 11px var(--mono); padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); justify-self: start; }
+
+  /* modal */
+  .modal { position: fixed; inset: 0; display: grid; place-items: center; z-index: 20; background: rgba(3,5,10,.6); backdrop-filter: blur(4px); opacity: 0; pointer-events: none; transition: opacity .2s; }
+  .modal.show { opacity: 1; pointer-events: auto; }
+  .card { width: min(460px, 90vw); background: #0d1220; border: 1px solid var(--line); border-radius: 18px; padding: 22px; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+  .card h3 { margin: 0 0 8px; font-size: 17px; }
+  .card p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+  .card pre { white-space: pre-wrap; word-break: break-word; font: 12.5px var(--mono); background: #05080f; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; max-height: 220px; overflow: auto; user-select: text; }
+  .card input { width: 100%; padding: 10px 12px; border-radius: 10px; background: #05080f; border: 1px solid var(--line); color: var(--text); font: 14px var(--mono); outline: 0; margin-bottom: 14px; }
+  .card .actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+  @media (max-width: 900px) { :root { --chat-w: 340px; } .telemetry, .engine { display: none; } .edithcap { font-size: 18px; } }
+  @media (max-width: 700px) { .app.chat-open { grid-template-columns: 0 1fr; } }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <section class="stage">
+    <canvas id="core"></canvas>
+    <div class="top">
+      <div class="brand"><span class="name">EDITH</span><span class="ver">v2</span></div>
+      <div class="status"><span class="dot" id="netdot"></span><span id="where">starting</span></div>
+      <div class="spacer"></div>
+      <div class="clock" id="clock"></div>
+      <button class="iconbtn" id="chatbtn" title="Conversation (Ctrl+K)"><span class="badge-dot"></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></button>
+      <button class="iconbtn" id="opensettings" title="Settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    </div>
+
+    <div class="center">
+      <div class="state" id="state">Starting</div>
+      <div class="youcap" id="youcap"></div>
+      <div class="edithcap" id="edithcap"></div>
+      <div class="suggest" id="suggest">
+        <button class="chip">What's the weather in Bhubaneswar?</button>
+        <button class="chip">Open VS Code</button>
+        <button class="chip">मेरी बैटरी कितनी है?</button>
+        <button class="chip">What's on my screen?</button>
+        <button class="chip">Make a PDF of today's to-do list</button>
+      </div>
+    </div>
+
+    <div class="telemetry" id="telemetry"></div>
+    <div class="engine" id="engine"></div>
+
+    <div class="dock">
+      <div class="tray" id="tray"></div>
+      <div class="bar">
+        <button class="round" id="clip" title="Attach files (or drag & drop, or paste an image)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/></svg></button>
+        <input type="file" id="filepick" multiple hidden>
+        <input id="input" placeholder="Talk, or type to EDITH…" autocomplete="off" spellcheck="false">
+        <button class="round mic" id="talk" title="Start / stop talking (Ctrl+Space)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button class="round send" id="send" disabled title="Send">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      </div>
+      <div class="hint" id="hint"><kbd>Ctrl Space</kbd> talk · <kbd>Esc</kbd> stop her · <kbd>Ctrl K</kbd> chat</div>
+    </div>
+  </section>
+
+  <aside class="chat" id="chat">
+    <header><h3>Conversation</h3>
+      <div style="display:flex;gap:6px">
+        <button class="iconbtn" id="newchat" title="New conversation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="iconbtn" id="closechat" title="Hide (Ctrl+K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+    </header>
+    <div class="log" id="log"><div class="empty" id="empty">Your conversation with EDITH appears here.</div></div>
+  </aside>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer">
+  <header><h3>Settings</h3>
+    <button class="iconbtn" id="closesettings" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </header>
+  <div class="content">
+    <div class="sect">
+      <h4>Brain</h4>
+      <p class="help">Auto picks the best AI for each request and switches to local AI when you're offline.</p>
+      <div class="seg" id="modeseg"><button data-v="auto">Auto</button><button data-v="cloud">Cloud</button><button data-v="local">Local</button></div>
+      <select id="pin"><option value="">Or use one engine only…</option></select>
+    </div>
+    <div class="sect">
+      <h4>Teamwork</h4>
+      <p class="help" id="teamhelp"></p>
+      <div class="seg" id="teamseg"><button data-v="smart">Smart</button><button data-v="max">Max</button><button data-v="off">Off</button></div>
+    </div>
+    <div class="sect">
+      <h4>Language</h4>
+      <p class="help">EDITH understands you in any of these and replies in the same language with a native voice. English uses your chosen voice.</p>
+      <select id="langsel"></select>
+      <p class="help" id="langnote" style="margin-top:8px"></p>
+    </div>
+    <div class="sect">
+      <h4>Voice</h4>
+      <p class="help" id="enginehelp"></p>
+      <div class="seg" id="engineseg"><button data-v="live">Live · instant</button><button data-v="classic">Classic · Emma</button></div>
+      <div id="speedrow" style="margin-top:10px">
+        <p class="help" style="margin-bottom:6px">Speaking speed (same voice, just quicker)</p>
+        <div class="seg" id="speedseg"><button data-v="1.0">Normal</button><button data-v="1.25">Fast</button><button data-v="1.4">Faster</button></div>
+      </div>
+      <div class="row" style="margin-top:8px"><span>Speak replies aloud</span><button class="switch" id="voicesw"></button></div>
+      <div class="row"><span>Interrupt her by talking<small>Start speaking while she talks and she stops to listen</small></span><button class="switch" id="bargesw"></button></div>
+      <div class="row" id="ackrow"><span>Instant reaction<small>She says a quick "Mm-hm" the moment you stop, while the answer is on its way</small></span><button class="switch" id="acksw"></button></div>
+      <ul class="voices" id="voices"></ul>
+    </div>
+    <div class="sect">
+      <h4>Permissions</h4>
+      <p class="help" id="permhelp"></p>
+      <div class="seg" id="permseg"><button data-v="full">Full access</button><button data-v="ask">Ask first</button></div>
+    </div>
+    <div class="sect">
+      <h4>Engines</h4>
+      <p class="help">Add free API keys in <code>EDITH\.env</code> to switch on more engines.</p>
+      <div class="engines" id="engines"></div>
+    </div>
+    <div class="sect">
+      <h4>Memory</h4>
+      <p class="help">Facts EDITH keeps about you. She also remembers past conversations and can search them.</p>
+      <ul class="mem" id="mem"></ul>
+    </div>
+    <div class="sect">
+      <h4>Shortcuts</h4>
+      <div class="keys"><kbd>Ctrl Space</kbd><span>Start / stop talking</span><kbd>Esc</kbd><span>Stop her speaking</span><kbd>Ctrl K</kbd><span>Show / hide the conversation</span><kbd>Enter</kbd><span>Send message</span><kbd>Ctrl V</kbd><span>Paste an image for her</span></div>
+    </div>
+  </div>
+</aside>
+
+<div class="modal" id="modal"><div class="card" id="card"></div></div>
+<div class="dropzone" id="dropzone"><div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>Drop files for EDITH<span>Images, PDFs, Word, Excel, PowerPoint, code…</span></div></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const api = () => (window.pywebview && window.pywebview.api) || null;
+const call = (name, ...args) => { const a = api(); if (a && a[name]) return a[name](...args); return Promise.resolve(); };
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+/* =====================================================================
+   THE CORE — liquid AI core + HUD rings + voice wave + particles
+   ===================================================================== */
+const PALETTE = {
+  starting:  { a: [94, 234, 212], b: [139, 92, 246], energy: .18, speed: .5, label: "Starting" },
+  idle:      { a: [94, 234, 212], b: [139, 92, 246], energy: .22, speed: .6, label: "Online" },
+  listening: { a: [52, 211, 153], b: [34, 211, 238], energy: .30, speed: 1.1, label: "Listening" },
+  thinking:  { a: [167, 139, 250], b: [244, 114, 182], energy: .50, speed: 2.6, label: "Thinking" },
+  speaking:  { a: [56, 189, 248], b: [129, 140, 248], energy: .42, speed: 1.4, label: "Speaking" },
+  error:     { a: [248, 113, 113], b: [251, 146, 60], energy: .25, speed: .8, label: "Error" },
+};
+const orb = { state: "starting", level: 0, lvl: 0, cur: { a: [94, 234, 212], b: [139, 92, 246], energy: .18, speed: .5 } };
+const cv = $("#core"), ctx = cv.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+function resize() { const r = cv.getBoundingClientRect(); DPR = devicePixelRatio || 1; W = cv.width = r.width * DPR; H = cv.height = r.height * DPR; }
+new ResizeObserver(resize).observe(cv);
+const lerp = (x, y, t) => x + (y - x) * t;
+const rgb = (v, a) => `rgba(${v[0] | 0},${v[1] | 0},${v[2] | 0},${a})`;
+const P = Array.from({ length: 90 }, () => ({ r: 1.8 + Math.random() * 1.6, a: Math.random() * 6.283, s: (Math.random() * .3 + .05) * (Math.random() < .5 ? -1 : 1),
+  tilt: .45 + Math.random() * .5, size: Math.random() * 1.6 + .4, tw: Math.random() * 6 }));
+const STARS = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), z: Math.random() }));
+const WAVE = new Float32Array(120);
+
+function blob(cx, cy, R, t, seed, amp) {
+  ctx.beginPath();
+  for (let i = 0; i <= 160; i++) {
+    const th = (i / 160) * Math.PI * 2;
+    const r = R * (1 + amp * (0.55 * Math.sin(3 * th + t * 1.1 + seed) + 0.30 * Math.sin(5 * th - t * 1.7 + seed * 2) + 0.15 * Math.sin(7 * th + t * 2.3 + seed * 3)));
+    const x = cx + r * Math.cos(th), y = cy + r * Math.sin(th);
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  }
+  ctx.closePath();
+}
+function ring(cx, cy, r, from, to, width, color) { ctx.beginPath(); ctx.arc(cx, cy, r, from, to); ctx.lineWidth = width; ctx.strokeStyle = color; ctx.stroke(); }
+
+let T = 0, last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const tgt = PALETTE[orb.state] || PALETTE.idle, c = orb.cur, k = 1 - Math.pow(0.02, dt);
+  for (let i = 0; i < 3; i++) { c.a[i] = lerp(c.a[i], tgt.a[i], k); c.b[i] = lerp(c.b[i], tgt.b[i], k); }
+  orb.lvl = lerp(orb.lvl, orb.level, Math.min(1, dt * 12));
+  let energy = tgt.energy;
+  if (orb.state === "listening") energy += orb.lvl * 1.2;
+  if (orb.state === "speaking") energy += Math.max(0.10 * (1 + Math.sin(now / 130)) * (0.6 + 0.4 * Math.sin(now / 370)), orb.lvl * 0.9);
+  c.energy = lerp(c.energy, energy, Math.min(1, dt * 8)); c.speed = lerp(c.speed, tgt.speed, k);
+  T += dt * c.speed;
+  if (!W) { requestAnimationFrame(frame); return; }
+
+  const cx = W / 2, cy = H * 0.40, base = Math.min(W * 0.5, H * 0.62);
+  const R = base * 0.27 * (1 + c.energy * 0.12);
+  ctx.clearRect(0, 0, W, H);
+
+  // deep-space backdrop: vignette + drifting stars
+  let g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.75);
+  g.addColorStop(0, rgb(c.b, 0.10)); g.addColorStop(0.45, "rgba(6,9,18,0.6)"); g.addColorStop(1, "rgba(4,6,12,1)");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  for (const s of STARS) {
+    const x = ((s.x + T * 0.004 * (s.z + .2)) % 1) * W, y = s.y * H;
+    ctx.fillStyle = `rgba(200,220,255,${0.08 + s.z * 0.25})`; ctx.fillRect(x, y, DPR * (s.z + .5), DPR * (s.z + .5));
+  }
+  // grid floor glow
+  g = ctx.createRadialGradient(cx, cy, R * 0.5, cx, cy, R * 3.4);
+  g.addColorStop(0, rgb(c.a, 0.16)); g.addColorStop(0.5, rgb(c.b, 0.05)); g.addColorStop(1, rgb(c.b, 0));
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+  // orbiting particles (behind)
+  for (const p of P) {
+    p.a += p.s * dt * c.speed;
+    const rr = R * p.r, x = cx + Math.cos(p.a) * rr, y = cy + Math.sin(p.a) * rr * p.tilt;
+    const front = Math.sin(p.a) > 0;
+    if (front) continue;
+    ctx.fillStyle = rgb(c.a, 0.25 + 0.2 * Math.sin(now / 500 + p.tw)); ctx.beginPath(); ctx.arc(x, y, p.size * DPR, 0, 6.283); ctx.fill();
+  }
+
+  // HUD ring 1: tick marks
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(T * 0.15);
+  for (let i = 0; i < 120; i++) {
+    const a = (i / 120) * Math.PI * 2, long = i % 10 === 0, mid = i % 5 === 0;
+    const r1 = R * 1.72, r2 = r1 + (long ? R * 0.09 : mid ? R * 0.05 : R * 0.025);
+    ctx.strokeStyle = rgb(long ? c.a : c.b, long ? 0.55 : 0.22); ctx.lineWidth = DPR * (long ? 1.6 : 1);
+    ctx.beginPath(); ctx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1); ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2); ctx.stroke();
+  }
+  ctx.restore();
+  // HUD ring 2: rotating arc segments (grow with energy)
+  for (let i = 0; i < 3; i++) {
+    const st = -T * 0.5 + i * 2.094, len = 0.5 + c.energy * 0.9;
+    ring(cx, cy, R * 2.0, st, st + len, DPR * 2.2, rgb(c.a, 0.55));
+    ring(cx, cy, R * 2.0, st + len + 0.08, st + len + 0.16, DPR * 2.2, rgb(c.b, 0.5));
+  }
+  // HUD ring 3: thin outer + scanner sweep
+  ring(cx, cy, R * 2.32, 0, 6.283, DPR, rgb(c.b, 0.12));
+  const sweep = T * (orb.state === "thinking" ? 2.4 : 0.6);
+  g = ctx.createConicGradient && orb.state === "thinking" ? ctx.createConicGradient(sweep, cx, cy) : null;   // scanner only while thinking
+  if (g) { g.addColorStop(0, rgb(c.a, 0.0)); g.addColorStop(0.86, rgb(c.a, 0.0)); g.addColorStop(0.995, rgb(c.a, 0.16)); g.addColorStop(1, rgb(c.a, 0));
+    ctx.beginPath(); ctx.arc(cx, cy, R * 2.32, 0, 6.283); ctx.arc(cx, cy, R * 2.12, 6.283, 0, true); ctx.fillStyle = g; ctx.fill(); }
+  // inner dashed ring
+  ctx.setLineDash([DPR * 3, DPR * 7]); ctx.lineDashOffset = -T * 30;
+  ring(cx, cy, R * 1.45, 0, 6.283, DPR, rgb(c.a, 0.25)); ctx.setLineDash([]);
+
+  // voice wave ring
+  for (let i = 0; i < WAVE.length; i++) {
+    let target;
+    const ph = i / WAVE.length * 6.283;
+    if (orb.state === "listening") target = orb.lvl * (0.4 + 0.6 * Math.abs(Math.sin(ph * 3 + now / 90))) + 0.05 * Math.random();
+    else if (orb.state === "speaking") target = Math.max(0.15, orb.lvl * 1.2) * (0.45 + 0.55 * Math.abs(Math.sin(ph * 5 + now / 110))) * (0.75 + 0.25 * Math.random());
+    else if (orb.state === "thinking") target = 0.15 + 0.35 * Math.max(0, Math.cos(ph - T * 2.4)) ** 6;
+    else target = 0.06 + 0.04 * Math.sin(ph * 4 + now / 700);
+    WAVE[i] = lerp(WAVE[i], target, Math.min(1, dt * 14));
+  }
+  ctx.lineCap = "round";
+  for (let i = 0; i < WAVE.length; i++) {
+    const a = i / WAVE.length * 6.283 - Math.PI / 2, r1 = R * 1.2, r2 = r1 + R * 0.38 * WAVE[i];
+    ctx.strokeStyle = rgb(i % 2 ? c.a : c.b, 0.35 + WAVE[i] * 0.6); ctx.lineWidth = DPR * 2.2;
+    ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2); ctx.stroke();
+  }
+
+  // liquid core
+  ctx.globalCompositeOperation = "lighter";
+  const amp = 0.05 + c.energy * 0.16;
+  [[c.a, 0, 1.0], [c.b, 2.1, 0.95], [[(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2, (c.a[2] + c.b[2]) / 2], 4.2, 0.9]].forEach(([col, seed, s], i) => {
+    blob(cx, cy, R * s, T * (1 + i * 0.25), seed, amp);
+    const gg = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.35, R * 0.1, cx, cy, R * 1.15);
+    gg.addColorStop(0, rgb(col, 0.34)); gg.addColorStop(0.55, rgb(col, 0.2)); gg.addColorStop(1, rgb(col, 0.03));
+    ctx.fillStyle = gg; ctx.fill();
+  });
+  ctx.globalCompositeOperation = "source-over";
+  // core highlight + nucleus
+  g = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.4, 0, cx - R * 0.35, cy - R * 0.4, R * 0.9);
+  g.addColorStop(0, "rgba(255,255,255,0.18)"); g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * 0.98, 0, 6.283); ctx.fill();
+  g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 0.35);
+  g.addColorStop(0, `rgba(255,255,255,${0.22 + c.energy * 0.3})`); g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * 0.35, 0, 6.283); ctx.fill();
+
+  // orbiting particles (in front)
+  for (const p of P) {
+    if (Math.sin(p.a) <= 0) continue;
+    const rr = R * p.r, x = cx + Math.cos(p.a) * rr, y = cy + Math.sin(p.a) * rr * p.tilt;
+    ctx.fillStyle = rgb(c.a, 0.45 + 0.3 * Math.sin(now / 500 + p.tw)); ctx.beginPath(); ctx.arc(x, y, p.size * DPR * 1.2, 0, 6.283); ctx.fill();
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ================= Markdown (tiny, safe) ================= */
+function inline(s) {
+  return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>").replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" data-ext>$1</a>');
+}
+function md(src) {
+  const out = [];
+  src.split(/```/).forEach((part, i) => {
+    if (i % 2) { const nl = part.indexOf("\n"); out.push(`<pre><code>${esc(nl >= 0 ? part.slice(nl + 1) : part).replace(/\n$/, "")}</code></pre>`); return; }
+    part.split(/\n{2,}/).forEach((block) => {
+      const lines = block.split("\n").filter((l) => l.trim() !== "");
+      if (!lines.length) return;
+      if (lines.every((l) => /^\s*[-*•]\s+/.test(l))) out.push("<ul>" + lines.map((l) => `<li>${inline(l.replace(/^\s*[-*•]\s+/, ""))}</li>`).join("") + "</ul>");
+      else if (lines.every((l) => /^\s*\d+[.)]\s+/.test(l))) out.push("<ol>" + lines.map((l) => `<li>${inline(l.replace(/^\s*\d+[.)]\s+/, ""))}</li>`).join("") + "</ol>");
+      else out.push(`<p>${lines.map((l) => inline(l.replace(/^#+\s*/, ""))).join("<br>")}</p>`);
+    });
+  });
+  return out.join("");
+}
+const plain = (s) => s.replace(/```[\s\S]*?(```|$)/g, " ").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+
+/* ================= Chat panel + captions ================= */
+const log = $("#log"), msgs = {};
+let chatOpen = false;
+function setChat(open) {
+  chatOpen = open; $("#app").classList.toggle("chat-open", open); $("#chatbtn").classList.toggle("on", open);
+  if (open) { $("#chatbtn").classList.remove("unread"); setTimeout(scrollDown, 350); }
+}
+const FRIENDLY = { open_app: "Opening app", close_app: "Closing app", get_system_status: "Checking system", set_volume: "Setting volume",
+  web_search: "Searching the web", read_webpage: "Reading a page", get_weather: "Checking weather", play_youtube: "Opening YouTube",
+  open_website: "Opening website", google_search: "Searching Google", read_text_file: "Reading a file", edit_file: "Editing a file",
+  write_text_file: "Writing a file", list_directory: "Looking in a folder", find_files: "Finding files", run_powershell: "Running a command",
+  look_at_screen: "Looking at your screen", remember: "Remembering", ask_expert: "Asking another AI", schedule_task: "Scheduling",
+  take_screenshot: "Taking a screenshot", search_in_files: "Searching code", type_text: "Typing", press_keys: "Pressing keys",
+  describe_image: "Looking at the image", read_document: "Reading the document", create_pdf: "Making a PDF", create_word_document: "Making a Word file",
+  create_spreadsheet: "Making a spreadsheet", edit_image: "Editing the image", recall_conversations: "Searching past conversations" };
+function scrollDown() { log.scrollTop = log.scrollHeight; }
+function hideEmpty() { const e = $("#empty"); if (e) e.remove(); $("#suggest").classList.add("hide"); }
+const BADGE = { pdf: "PDF", word: "DOC", excel: "XLS", slides: "PPT", zip: "ZIP", image: "IMG", file: "FILE" };
+const badge = (kind) => `<span class="badge ${kind}">${BADGE[kind] || "FILE"}</span>`;
+const MIC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+
+function addUser(text, voice, files) {
+  hideEmpty();
+  $("#youcap").innerHTML = text ? `<span class="tag">${voice ? "YOU SAID" : "YOU"}</span>${esc(text)}` : "";
+  $("#edithcap").textContent = "";
+  const d = document.createElement("div"); d.className = "msg user";
+  if (files && files.length) {
+    const f = document.createElement("div"); f.className = "ufiles";
+    files.forEach((x) => {
+      if (x.kind === "image" && x.thumb) { const im = new Image(); im.src = x.thumb; im.title = x.name; f.appendChild(im); }
+      else { const a = document.createElement("div"); a.className = "att"; a.innerHTML = badge(x.kind) + '<span class="nm"></span>'; a.querySelector(".nm").textContent = x.name; f.appendChild(a); }
+    });
+    d.appendChild(f);
+    if (!text) $("#youcap").innerHTML = `<span class="tag">YOU</span>${files.length} file${files.length > 1 ? "s" : ""}`;
+  }
+  if (text) {
+    const b = document.createElement("div"); b.className = "bubble";
+    if (voice) { const tag = document.createElement("span"); tag.className = "heard"; tag.title = "What EDITH heard you say"; tag.innerHTML = MIC_SVG; b.appendChild(tag); }
+    b.appendChild(document.createTextNode(text)); d.appendChild(b);
+  }
+  log.appendChild(d); scrollDown();
+}
+function startAI(id) {
+  hideEmpty();
+  const d = document.createElement("div"); d.className = "msg ai";
+  d.innerHTML = `<div class="avatar"></div><div class="body"><details class="tools" hidden><summary><span class="spin"></span><span class="tl"></span></summary><ul></ul></details><div class="text"><span class="typing"><i></i><i></i><i></i></span></div><div class="meta"></div></div>`;
+  log.appendChild(d); msgs[id] = { el: d, text: "", tools: 0, raf: 0 }; scrollDown();
+}
+function renderAI(m, done) {
+  const t = m.el.querySelector(".text");
+  t.innerHTML = m.text ? md(m.text) + (done ? "" : '<span class="cursor"></span>') : (done ? "" : '<span class="typing"><i></i><i></i><i></i></span>');
+  if (!done && m.text) { const lastEl = t.lastElementChild, cur = t.querySelector(".cursor"); if (lastEl && cur && lastEl !== cur) lastEl.appendChild(cur); }
+  // big caption: the latest part of what she's saying
+  const p = plain(m.text);
+  $("#edithcap").textContent = p.length > 230 ? "…" + p.slice(-230).replace(/^\S*\s/, "") : p;
+  if (/```/.test(m.text) && !chatOpen) $("#chatbtn").classList.add("unread");
+  scrollDown();
+}
+function delta(id, text) { const m = msgs[id]; if (!m) return; m.text += text; if (!m.raf) m.raf = requestAnimationFrame(() => { m.raf = 0; renderAI(m, false); }); }
+function tool(id, name, args) {
+  const m = msgs[id]; if (!m) return; m.tools++;
+  const det = m.el.querySelector(".tools"); det.hidden = false;
+  const label = FRIENDLY[name] || name.replace(/_/g, " ");
+  det.querySelector(".tl").textContent = label + (m.tools > 1 ? ` · ${m.tools} steps` : "");
+  if (!m.text) $("#edithcap").innerHTML = `<span class="more">${esc(label)}…</span>`;
+  const li = document.createElement("li"); li.textContent = `${name}(${args})`; det.querySelector("ul").appendChild(li); scrollDown();
+}
+function endAI(id, meta) {
+  const m = msgs[id]; if (!m) return; cancelAnimationFrame(m.raf); renderAI(m, true);
+  const det = m.el.querySelector(".tools"); det.classList.add("done");
+  if (m.tools) det.querySelector(".tl").textContent = `Used ${m.tools} tool${m.tools > 1 ? "s" : ""}`;
+  m.el.querySelector(".meta").textContent = meta || "";
+  if (/```/.test(m.text)) { const cap = $("#edithcap"); cap.innerHTML = esc(plain(m.text).slice(0, 180)) + ' <span class="more">· code in chat</span>'; }
+}
+function note(text, err) {
+  hideEmpty();
+  const d = document.createElement("div"); d.className = "note" + (err ? " err" : "");
+  d.innerHTML = "<span></span>"; d.firstChild.textContent = text; log.appendChild(d); scrollDown();
+  if (err) { $("#edithcap").textContent = text; }
+}
+function fileCard(id, f) {
+  const m = msgs[id]; const host = m ? m.el.querySelector(".body") : log;
+  const c = document.createElement("div"); c.className = "fcard" + (f.kind === "image" && f.thumb ? " img" : "");
+  const acts = `<div class="acts"><button class="fbtn" data-open>Open</button><button class="fbtn ghost" data-show>Show in folder</button></div>`;
+  c.innerHTML = f.kind === "image" && f.thumb ? `<img alt=""><div class="row2"><div class="info"><div class="nm"></div><div class="sz"></div></div>${acts}</div>`
+    : `${badge(f.kind)}<div class="info"><div class="nm"></div><div class="sz"></div></div>${acts}`;
+  if (f.thumb) c.querySelector("img").src = f.thumb;
+  c.querySelector(".nm").textContent = f.name; c.querySelector(".sz").textContent = f.size;
+  c.querySelector("[data-open]").onclick = () => call("open_file", f.path);
+  c.querySelector("[data-show]").onclick = () => call("show_in_folder", f.path);
+  host.insertBefore(c, m ? m.el.querySelector(".meta") : null);
+  setChat(true);                                     // files are worth seeing: open the panel
+  scrollDown();
+}
+log.addEventListener("click", (e) => { const a = e.target.closest("a[data-ext]"); if (a) { e.preventDefault(); call("open_url", a.href); } });
+$("#suggest").addEventListener("click", (e) => { const c = e.target.closest(".chip"); if (c) send(c.textContent); });
+$("#chatbtn").onclick = () => setChat(!chatOpen);
+$("#closechat").onclick = () => setChat(false);
+$("#newchat").onclick = () => { call("new_chat"); log.innerHTML = ""; note("New conversation"); $("#youcap").textContent = ""; $("#edithcap").textContent = ""; };
+
+/* ================= State, telemetry, settings ================= */
+function setState(s, label) {
+  orb.state = s;
+  $("#state").textContent = label || (PALETTE[s] || {}).label || "";
+  $("#state").style.color = s === "listening" ? "var(--ok)" : s === "error" ? "var(--danger)" : s === "thinking" ? "var(--accent-2)" : "var(--accent)";
+}
+setInterval(() => { const d = new Date(); $("#clock").textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " · " + d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }).toUpperCase(); }, 1000);
+function telemetry(t) {
+  const bat = t.battery == null ? "—" : `${t.battery}%${t.plugged ? " ⚡" : ""}`;
+  $("#telemetry").innerHTML = `CPU <b>${t.cpu}%</b><br>MEM <b>${t.ram}%</b><br>PWR <b>${bat}</b>`;
+}
+let S = {};
+function applySettings(s) {
+  S = s;
+  $("#netdot").classList.toggle("off", !s.online);
+  $("#where").textContent = s.online ? "online" : "offline · local AI";
+  $("#engine").innerHTML = `BRAIN <b style="color:var(--muted);font-weight:400">${esc((s.mode || "auto").toUpperCase())}</b><br>TEAM <b style="color:var(--muted);font-weight:400">${esc((s.team || "").toUpperCase())}</b><br>LANG <b style="color:var(--muted);font-weight:400">${esc((s.language || "auto").toUpperCase())}</b>`;
+  document.querySelectorAll("#modeseg button").forEach((b) => b.classList.toggle("on", b.dataset.v === s.mode));
+  document.querySelectorAll("#teamseg button").forEach((b) => b.classList.toggle("on", b.dataset.v === s.team));
+  $("#teamhelp").textContent = { smart: "AIs race on quick questions and hold a council on deep ones.", max: "A council of AIs on every reasoning and coding request. Strongest, uses more quota.", off: "One AI at a time. Saves quota." }[s.team] || "";
+  $("#voicesw").classList.toggle("on", s.voice);
+  $("#bargesw").classList.toggle("on", !!s.barge);
+  document.querySelectorAll("#permseg button").forEach((b) => b.classList.toggle("on", b.dataset.v === s.permission));
+  $("#permhelp").textContent = s.permission === "ask" ? "EDITH asks before running commands, closing apps, or changing and deleting files."
+    : "EDITH controls the computer freely. She only asks before destructive actions like wiping drives, deleting folders, or shutting down. Changed files are backed up.";
+  if (s.languages) {
+    const sel = $("#langsel");
+    sel.innerHTML = '<option value="auto">Auto: reply in the language I speak</option>' + s.languages.map((l) => `<option value="${l.code}">Always ${esc(l.name)} · ${esc(l.native)}${l.voice ? "" : " (text only)"}</option>`).join("");
+    sel.value = s.language || "auto";
+    $("#langnote").textContent = "Speaks: " + s.languages.filter((l) => l.voice).map((l) => l.native).join(" · ") + ". Odia and Punjabi: understood and answered in text.";
+  }
+  const pin = $("#pin"), keep = ["auto", "cloud", "local"].includes(s.mode) ? "" : s.mode;
+  pin.innerHTML = '<option value="">Or use one engine only…</option>' + (s.engines || []).filter((e) => e.pinnable).map((e) => `<option value="${e.key}">${esc(e.name)}</option>`).join("");
+  pin.value = keep;
+  const cloud = (s.engines || []).filter((e) => e.cloud), local = (s.engines || []).filter((e) => !e.cloud);
+  $("#engines").innerHTML = '<div class="h">Cloud</div>' + cloud.map((e) => `<span class="${e.ok ? "ok" : ""}">${esc(e.name)}</span>`).join("")
+    + '<div class="h">On this PC</div>' + local.map((e) => `<span class="${e.ok ? "ok" : ""}">${esc(e.name)}</span>`).join("");
+  const live = s.voice_engine === "live";
+  $("#speedrow").style.display = live ? "" : "none";
+  $("#ackrow").style.display = live ? "" : "none";
+  $("#acksw").classList.toggle("on", !!s.ack);
+  document.querySelectorAll("#speedseg button").forEach((b) => b.classList.toggle("on", Math.abs(parseFloat(b.dataset.v) - (s.speed || 1.25)) < 0.03));
+  document.querySelectorAll("#engineseg button").forEach((b) => b.classList.toggle("on", b.dataset.v === s.voice_engine));
+  $("#enginehelp").textContent = live
+    ? "Live: real-time conversation in one voice for every language. She reacts the moment you stop; full answers take about 3 seconds."
+    : "Classic: records, transcribes, then speaks with the Microsoft voice below. Slower; also works offline.";
+  const vlist = live ? (s.live_voices || []) : (s.voices || []), cur = live ? s.live_voice : s.voice_name;
+  $("#voices").dataset.engine = live ? "live" : "classic";
+  $("#voices").innerHTML = vlist.map((v) => `<li data-k="${v.key}" class="${v.key === cur ? "on" : ""}" title="Use this voice"><span class="vn">${esc(v.name)}</span><span class="vd">${esc(v.desc)}</span><button class="play" data-play="${v.key}" title="Preview"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button></li>`).join("");
+  setTalk(s.conversing);
+}
+function setTalk(on) { $("#talk").classList.toggle("on", on); $("#talk").title = on ? "Listening: say “stop” or press Ctrl+Space to end" : "Start talking (Ctrl+Space)"; }
+function renderMemory(items) {
+  const ul = $("#mem");
+  if (!items.length) { ul.innerHTML = '<li style="background:none;border:0;padding:0;color:var(--faint)">Nothing yet. Tell her about yourself.</li>'; return; }
+  ul.innerHTML = ""; items.forEach((m) => { const li = document.createElement("li"); li.innerHTML = "<span></span><button title='Forget'>×</button>";
+    li.firstChild.textContent = m; li.lastChild.onclick = () => call("forget_memory", m).then(renderMemory); ul.appendChild(li); });
+}
+$("#modeseg").onclick = (e) => { const b = e.target.closest("button"); if (b) call("set_mode", b.dataset.v); };
+$("#teamseg").onclick = (e) => { const b = e.target.closest("button"); if (b) call("set_team", b.dataset.v); };
+$("#permseg").onclick = (e) => { const b = e.target.closest("button"); if (b) call("set_permission", b.dataset.v); };
+$("#langsel").onchange = (e) => call("set_language", e.target.value);
+$("#pin").onchange = (e) => call("set_mode", e.target.value || "auto");
+$("#voicesw").onclick = () => call("set_voice", !S.voice);
+$("#bargesw").onclick = () => call("set_barge", !S.barge);
+$("#acksw").onclick = () => call("set_ack", !S.ack);
+$("#voices").onclick = (e) => {
+  const live = $("#voices").dataset.engine === "live";
+  const play = e.target.closest("[data-play]");
+  if (play) { e.stopPropagation(); call(live ? "preview_live_voice" : "preview_voice", play.dataset.play); return; }
+  const li = e.target.closest("li[data-k]");
+  if (li) { document.querySelectorAll("#voices li").forEach((x) => x.classList.toggle("on", x === li)); call(live ? "set_live_voice" : "set_voice_name", li.dataset.k); }
+};
+$("#engineseg").onclick = (e) => { const b = e.target.closest("button"); if (b) call("set_voice_engine", b.dataset.v); };
+$("#speedseg").onclick = (e) => { const b = e.target.closest("button"); if (b) call("set_speech_speed", parseFloat(b.dataset.v)); };
+function openDrawer(show) { $("#drawer").classList.toggle("show", show); $("#scrim").classList.toggle("show", show); if (show) call("get_memory").then(renderMemory); }
+$("#opensettings").onclick = () => openDrawer(true);
+$("#closesettings").onclick = $("#scrim").onclick = () => openDrawer(false);
+
+/* ================= Modals ================= */
+function modal(html) { $("#card").innerHTML = html; $("#modal").classList.add("show"); }
+function closeModal() { $("#modal").classList.remove("show"); }
+function confirmBox(id, message) {
+  modal(`<h3>EDITH needs your OK</h3><p>She wants to do this. You can also just say “yes” or “no”.</p><pre></pre><div class="actions"><button class="btn" id="deny">Don't allow</button><button class="btn primary" id="allow">Allow</button></div>`);
+  $("#card pre").textContent = message;
+  $("#allow").onclick = () => { closeModal(); call("answer_confirm", id, true); };
+  $("#deny").onclick = () => { closeModal(); call("answer_confirm", id, false); };
+  $("#allow").focus();
+}
+function keyBox() {
+  modal(`<h3>Connect EDITH's main brain</h3><p>Paste a free Google AI Studio key from aistudio.google.com/apikey. It's saved only on this PC.</p><input id="key" type="password" placeholder="AIza…"><div class="actions"><button class="btn" id="skip">Skip (local AI only)</button><button class="btn primary" id="savekey">Connect</button></div>`);
+  $("#key").focus();
+  $("#savekey").onclick = () => { closeModal(); call("save_key", $("#key").value.trim()); };
+  $("#skip").onclick = () => { closeModal(); call("save_key", ""); };
+  $("#key").onkeydown = (e) => { if (e.key === "Enter") $("#savekey").click(); };
+}
+
+/* ================= Input, files ================= */
+const input = $("#input"), sendBtn = $("#send");
+let pending = [];
+const kindOf = (name, type) => /^image\//.test(type || "") ? "image"
+  : ({ pdf: "pdf", doc: "word", docx: "word", xls: "excel", xlsx: "excel", csv: "excel", ppt: "slides", pptx: "slides", zip: "zip" })[(name.split(".").pop() || "").toLowerCase()] || "file";
+const human = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB";
+function refreshSend() { sendBtn.disabled = !(input.value.trim() || pending.length) || pending.some((p) => p.uploading); }
+function renderTray() {
+  const tray = $("#tray"); tray.innerHTML = "";
+  pending.forEach((p) => {
+    const a = document.createElement("div"); a.className = "att" + (p.uploading ? " loading" : "");
+    a.innerHTML = (p.thumb ? '<img alt="">' : badge(p.kind)) + '<div><span class="nm"></span><span class="sz"></span></div><button class="x" title="Remove">×</button>';
+    if (p.thumb) a.querySelector("img").src = p.thumb;
+    a.querySelector(".nm").textContent = p.name; a.querySelector(".sz").textContent = p.uploading ? "Adding…" : p.size;
+    a.querySelector(".x").onclick = () => { pending = pending.filter((x) => x !== p); renderTray(); };
+    tray.appendChild(a);
+  });
+  refreshSend();
+}
+function addFiles(list) {
+  [...list].forEach((file) => {
+    if (file.size > 30 * 1024 * 1024) { note(`${file.name} is too big (max 30 MB).`, true); return; }
+    const p = { name: file.name || "pasted-image.png", kind: kindOf(file.name || ".png", file.type), size: human(file.size), uploading: true };
+    pending.push(p); renderTray();
+    const r = new FileReader();
+    r.onload = () => {
+      if (p.kind === "image") p.thumb = r.result;
+      call("upload", p.name, r.result).then((res) => {
+        if (!res || res.error) { note((res && res.error) || `Couldn't add ${p.name}`, true); pending = pending.filter((x) => x !== p); }
+        else { p.path = res.path; p.uploading = false; }
+        renderTray();
+      });
+    };
+    r.readAsDataURL(file);
+  });
+  input.focus();
+}
+function send(text) {
+  text = (text || input.value).trim();
+  if ((!text && !pending.length) || pending.some((p) => p.uploading)) return;
+  const paths = pending.map((p) => p.path);
+  input.value = ""; pending = []; renderTray();
+  call("send", text, paths);
+}
+input.oninput = refreshSend;
+input.onkeydown = (e) => { if (e.key === "Enter") send(); };
+sendBtn.onclick = () => send();
+$("#talk").onclick = () => call("toggle_talk");
+$("#clip").onclick = () => $("#filepick").click();
+$("#filepick").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
+document.addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData || {}).items || []].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean);
+  if (files.length) { e.preventDefault(); addFiles(files); }
+});
+let dragDepth = 0;
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+document.addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; $("#dropzone").classList.add("show"); });
+document.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+document.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; $("#dropzone").classList.remove("show"); } });
+document.addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth = 0; $("#dropzone").classList.remove("show"); addFiles(e.dataTransfer.files); });
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && e.code === "Space") { e.preventDefault(); call("toggle_talk"); }
+  else if (e.ctrlKey && e.key.toLowerCase() === "k") { e.preventDefault(); setChat(!chatOpen); }
+  else if (e.key === "Escape") {
+    if ($("#modal").classList.contains("show")) return;
+    if ($("#drawer").classList.contains("show")) openDrawer(false); else call("stop_speaking");
+  }
+});
+
+/* ================= Events from Python ================= */
+window.edith = {
+  batch(events) { events.forEach((e) => this.on(e)); },
+  on(e) {
+    switch (e.type) {
+      case "state": setState(e.state, e.label); break;
+      case "level": orb.level = e.v; break;
+      case "caption": if (e.dim) break; $("#edithcap").textContent = e.text || ""; break;
+      case "user": addUser(e.text, e.voice, e.files); break;
+      case "you_live":                                 // your words as you speak them
+        $("#suggest").classList.add("hide");
+        $("#youcap").innerHTML = `<span class="tag">YOU</span>${esc(e.text)}`;
+        break;
+      case "ai_start": startAI(e.id); break;
+      case "delta": delta(e.id, e.text); break;
+      case "tool": tool(e.id, e.name, e.args); break;
+      case "ai_end": endAI(e.id, e.meta); break;
+      case "file": fileCard(e.id, e); break;
+      case "note": note(e.text, e.error); break;
+      case "settings": applySettings(e.settings); break;
+      case "telemetry": telemetry(e); break;
+      case "memory": renderMemory(e.items); break;
+      case "confirm": confirmBox(e.id, e.message); break;
+      case "confirm_close": closeModal(); break;
+      case "need_key": keyBox(); break;
+    }
+  },
+};
+window.addEventListener("pywebviewready", () => { call("ready"); input.focus(); });
+</script>
+</body>
+</html>

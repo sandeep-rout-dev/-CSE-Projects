@@ -100,5 +100,5 @@ def try_instant(text: str):
 
     m = re.fullmatch(r"(?:what's |what is |how's |how is )?(?:the )?weather(?: like)?(?: in| at| for) ([a-z .'-]+)", t)
     if m:
-        return "__WEATHER__", [("get_weather", {"city": m.group(1).strip()})]
+        return "__WEATHER__", [("get_weather", {"city": m.group(1).strip().title()})]
     return None

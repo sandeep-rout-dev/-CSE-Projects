@@ -31,10 +31,31 @@ confirm = lambda message: True          # noqa: E731  (message) -> bool
 notify = lambda message: print(message)  # noqa: E731  (message) -> None
 
 
-def _ask(message: str) -> bool:
-    if config.CONFIRM_MODE == "auto":
+def _ask(message: str, danger: bool = False) -> bool:
+    """Permission check. In full-access mode only dangerous actions ask."""
+    mode = config.CONFIRM_MODE
+    if mode == "auto" or (mode == "full" and not danger):
         return True
     return confirm(message)
+
+
+# Commands that can't be undone or that weaken the PC's security. These still ask in
+# full-access mode, because a misheard voice command must not be able to do them.
+import re as _re
+_DANGEROUS = _re.compile(
+    r"format-volume|\bformat\s+[a-z]:|diskpart|clear-disk|initialize-disk|remove-partition|"
+    r"\bcipher\s+/w|stop-computer|restart-computer|\bshutdown\b|bcdedit|"
+    r"reg(\.exe)?\s+delete|remove-item(property)?\s+[^|;]*hk(lm|cu|cr|u|cc)[:\\]|"
+    r"set-mppreference[^|;]*-disable|netsh\s+advfirewall[^|;]*\boff\b|set-netfirewallprofile[^|;]*false|"
+    r"set-executionpolicy\s+(unrestricted|bypass)|uninstall-package|winget\s+uninstall|"
+    r"(iwr|irm|invoke-webrequest|invoke-restmethod|curl|wget)[^|;]*\|\s*(iex|invoke-expression)|"
+    r"\b(rd|rmdir)\s+/s|\bdel\s+[^|;]*/s|remove-item[^|;]*-recurse|takeown|icacls[^|;]*everyone|"
+    r"stop-process[^|;]*\b(csrss|winlogon|lsass|services|smss|wininit|svchost)\b",
+    _re.I)
+
+
+def is_dangerous(command: str) -> bool:
+    return bool(_DANGEROUS.search(command))
 
 
 # ---------------------------------------------------------------- system ---
@@ -150,18 +171,49 @@ def lock_computer() -> str:
     return "Locked."
 
 
-def run_powershell(command: str) -> str:
-    """Run a PowerShell command on this computer and return its output.
-    Use this for anything no other tool covers. The user is asked before it runs."""
-    if not _ask(f"Run this PowerShell command?\n\n{command}"):
-        return "User cancelled."
+def run_powershell(command: str, timeout_seconds: int = 120) -> str:
+    """Run a PowerShell command on this computer and return its output. Use this for
+    anything no other tool covers: installing software (winget install --id X -e
+    --accept-package-agreements --accept-source-agreements), processes, network, settings,
+    git, python scripts, etc. Truly destructive commands ask the user first."""
+    danger = is_dangerous(command)
+    if not _ask(f"Run this command? It can't easily be undone.\n\n{command}" if danger
+                else f"Run this PowerShell command?\n\n{command}", danger=danger):
+        return "User said no. Don't retry it; tell them what you would have done."
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-Command", command],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=max(5, min(int(timeout_seconds), 900)))
         out = (r.stdout + ("\n" + r.stderr if r.stderr else "")).strip()
-        return out[:6000] or "(done, no output)"
+        return out[:8000] or "(done, no output)"
     except subprocess.TimeoutExpired:
-        return "Command timed out after 120 seconds."
+        return f"Command timed out after {timeout_seconds} seconds."
+
+
+def run_as_admin(command: str) -> str:
+    """Run a PowerShell command with administrator rights (for system settings, services,
+    installing for all users...). Windows shows its own UAC prompt that the user must accept."""
+    import tempfile
+    import uuid
+    danger = is_dangerous(command)
+    if danger and not _ask(f"Run this as ADMINISTRATOR? It can't easily be undone.\n\n{command}", danger=True):
+        return "User said no."
+    tag = uuid.uuid4().hex
+    tmp = Path(tempfile.gettempdir())
+    out, ps1 = tmp / f"edith_admin_{tag}.txt", tmp / f"edith_admin_{tag}.ps1"
+    ps1.write_text(f"& {{\n{command}\n}} *>&1 | Out-File -Encoding utf8 -FilePath '{out}'\n", encoding="utf-8-sig")
+    launcher = (f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+                f"-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','\"{ps1}\"'")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", launcher],
+                           capture_output=True, text=True, timeout=900)
+    finally:
+        ps1.unlink(missing_ok=True)
+    if not out.exists():
+        return "The administrator prompt was declined or failed. " + r.stderr.strip()[:400]
+    text = out.read_text(encoding="utf-8-sig", errors="replace").strip()
+    out.unlink(missing_ok=True)
+    return text[:8000] or "(done as administrator, no output)"
 
 
 # ------------------------------------------------------------------- web ---
@@ -256,15 +308,33 @@ def read_text_file(path: str) -> str:
         return f"Could not read {p}: {e}"
 
 
+BACKUP_DIR = config.DATA_DIR / "backups"
+
+
+def backup(p: Path) -> str:
+    """Copy a file into data/backups before EDITH changes it. Returns the backup path."""
+    if not p.is_file():
+        return ""
+    BACKUP_DIR.mkdir(exist_ok=True)
+    dest = BACKUP_DIR / f"{dt.datetime.now():%Y%m%d_%H%M%S_%f}_{p.name}"   # unique, sorts by time
+    shutil.copy2(p, dest)
+    old = sorted(BACKUP_DIR.iterdir())                # keep the newest 300 backups
+    for f in old[:-300]:
+        f.unlink(missing_ok=True)
+    return str(dest)
+
+
 def write_text_file(path: str, content: str) -> str:
-    """Create or overwrite a text file with the given content."""
+    """Create or overwrite a text file with the given content. An existing file is backed
+    up first (data/backups), so it can be restored."""
     p = Path(path).expanduser()
     verb = "Overwrite" if p.exists() else "Create"
     if not _ask(f"{verb} this file?\n\n{p}"):
-        return "User cancelled."
+        return "User said no."
+    saved = backup(p)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(content, encoding="utf-8")
-    return f"Saved {p}."
+    return f"Saved {p}." + (f" Previous version backed up to {saved}." if saved else "")
 
 
 def add_note(text: str) -> str:
@@ -341,8 +411,9 @@ def edit_file(path: str, old_text: str, new_text: str) -> str:
     count = content.count(old_text)
     if count != 1:
         return f"old_text found {count} times in {p}; it must match exactly once. Read the file and retry."
+    backup(p)
     p.write_text(content.replace(old_text, new_text, 1), encoding="utf-8")
-    return f"Edited {p}."
+    return f"Edited {p} (backup saved)."
 
 
 def search_in_files(text: str, folder: str, file_pattern: str = "*") -> list[str]:
@@ -412,12 +483,17 @@ def look_at_screen(question: str = "Describe what is on the screen.") -> str:
 
 
 def delete_path(path: str) -> str:
-    """Delete a file or an empty folder (sends it to the Recycle Bin when possible). Asks the user first."""
-    p = Path(path).expanduser()
+    """Delete a file or folder by moving it to the Recycle Bin (recoverable). Deleting a
+    folder with contents, or anything in Windows/Program Files, asks the user first."""
+    p = Path(path).expanduser().resolve()
     if not p.exists():
         return f"Not found: {p}"
-    if not _ask(f"Delete this?\n\n{p}"):
-        return "User cancelled."
+    system = any(str(p).lower().startswith(s.lower()) for s in
+                 (os.environ.get("WINDIR", r"C:\Windows"), r"C:\Program Files", r"C:\ProgramData"))
+    danger = system or p == Path.home() or len(p.parts) <= 2 or (p.is_dir() and any(p.iterdir()))
+    what = f"the folder {p} and everything in it" if p.is_dir() else str(p)
+    if not _ask(f"Move {what} to the Recycle Bin?", danger=danger):
+        return "User said no."
     safe = str(p).replace("'", "''")
     ps = ("Add-Type -AssemblyName Microsoft.VisualBasic; "
           f"[Microsoft.VisualBasic.FileIO.FileSystem]::{'DeleteDirectory' if p.is_dir() else 'DeleteFile'}"
@@ -513,6 +589,147 @@ def cancel_automation(task_id: str) -> str:
     return "Cancelled." if automation.remove(task_id) else "No task with that id."
 
 
+# --------------------------------------------------------- full computer access ---
+
+def manage_window(action: str, title: str = "") -> str:
+    """Control app windows. action: 'list' (all open windows), 'focus' (bring to front),
+    'minimize', 'maximize', 'restore', or 'close'. `title` is part of the window title,
+    e.g. 'Chrome', 'Visual Studio Code', 'Notepad'."""
+    import win32con
+    import win32gui
+    wins = []
+
+    def collect(h, _):
+        if win32gui.IsWindowVisible(h) and win32gui.GetWindowText(h).strip():
+            wins.append((h, win32gui.GetWindowText(h)))
+    win32gui.EnumWindows(collect, None)
+    if action == "list":
+        return "\n".join(t for _, t in wins[:60]) or "No windows."
+    match = [(h, t) for h, t in wins if title.lower() in t.lower()] if title else []
+    if not match:
+        return f"No open window matching '{title}'."
+    h, t = match[0]
+    if action == "focus":
+        win32gui.ShowWindow(h, win32con.SW_RESTORE)
+        try:
+            import pyautogui
+            pyautogui.press("alt")                      # lets Windows switch focus
+            win32gui.SetForegroundWindow(h)
+        except Exception:  # noqa: BLE001
+            pass
+    elif action in ("minimize", "maximize", "restore"):
+        win32gui.ShowWindow(h, {"minimize": win32con.SW_MINIMIZE, "maximize": win32con.SW_MAXIMIZE,
+                                "restore": win32con.SW_RESTORE}[action])
+    elif action == "close":
+        win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)  # polite close: the app can ask to save
+    else:
+        return "action must be list, focus, minimize, maximize, restore or close."
+    return f"{action.title()}d '{t}'."
+
+
+def clipboard(action: str, text: str = "") -> str:
+    """Read or set the clipboard. action: 'read' or 'write' (with text)."""
+    if action == "read":
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return r.stdout.strip()[:8000] or "(clipboard is empty or not text)"
+    if action == "write":
+        if not text:
+            subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::Clear()"],
+                           capture_output=True)
+            return "Clipboard cleared."
+        subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $input"],
+                       input=text, text=True, encoding="utf-8", capture_output=True)
+        return "Copied to clipboard."
+    return "action must be read or write."
+
+
+def file_operation(action: str, source: str, destination: str = "") -> str:
+    """Manage files and folders. action: 'copy', 'move', 'rename' (destination = new name or
+    path), or 'mkdir' (create folder `source`). Existing files are never silently replaced."""
+    src = Path(source).expanduser()
+    if action == "mkdir":
+        src.mkdir(parents=True, exist_ok=True)
+        return f"Folder ready: {src}"
+    if not src.exists():
+        return f"Not found: {src}"
+    dst = Path(destination).expanduser()
+    if action == "rename" and not dst.is_absolute() and len(dst.parts) == 1:
+        dst = src.with_name(destination)
+    if dst.is_dir() and action in ("copy", "move"):
+        dst = dst / src.name
+    if dst.exists():
+        return f"{dst} already exists. Choose another name, or delete it first."
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if action == "copy":
+        shutil.copytree(src, dst) if src.is_dir() else shutil.copy2(src, dst)
+    elif action in ("move", "rename"):
+        shutil.move(str(src), str(dst))
+    else:
+        return "action must be copy, move, rename or mkdir."
+    return f"{action.title()}: {src} -> {dst}"
+
+
+def set_brightness(percent: int) -> str:
+    """Set the laptop screen brightness (0-100)."""
+    percent = max(0, min(100, int(percent)))
+    r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                        f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods)"
+                        f".WmiSetBrightness(1,{percent})"], capture_output=True, text=True)
+    return f"Brightness set to {percent}%." if r.returncode == 0 and not r.stderr.strip() else \
+        "This screen doesn't support brightness control from Windows."
+
+
+def read_document(path: str) -> str:
+    """Read ANY file the user shares: PDF, Word (.docx), Excel/CSV, PowerPoint (.pptx),
+    images (looks at them), or text/code. Returns its content as text."""
+    import re
+    import zipfile
+    import files
+    p = Path(path).expanduser()
+    if not p.exists():
+        return f"Not found: {p}"
+    ext = p.suffix.lower()
+    try:
+        if ext in files.IMAGE_EXT:
+            return files.describe_image(str(p), "Describe this image in detail and transcribe any text in it.")
+        if ext in (".xlsx", ".xlsm", ".csv"):
+            return files.read_spreadsheet(str(p))
+        if ext == ".pptx":
+            return files.read_presentation(str(p))
+        if ext == ".pdf":
+            from pypdf import PdfReader
+            reader = PdfReader(str(p))
+            text = "\n".join((pg.extract_text() or "") for pg in reader.pages[:60])
+            text = f"[{len(reader.pages)} pages]\n" + text
+        elif p.suffix.lower() == ".docx":
+            with zipfile.ZipFile(p) as z:
+                xml = z.read("word/document.xml").decode("utf-8", "ignore")
+            xml = re.sub(r"</w:p>", "\n", xml)
+            text = re.sub(r"<[^>]+>", "", xml)
+        else:
+            return read_text_file(path)
+    except Exception as e:  # noqa: BLE001
+        return f"Could not read {p}: {e}"
+    text = text.strip()
+    return text[:20000] + ("\n…(truncated)" if len(text) > 20000 else "") if text else "(no readable text)"
+
+
+def restore_backup(file_path: str) -> str:
+    """Undo EDITH's last change to a file by restoring its most recent backup."""
+    p = Path(file_path).expanduser()
+    if not BACKUP_DIR.exists():
+        return "No backups yet."
+    found = sorted(f for f in BACKUP_DIR.iterdir() if f.name.split("_", 3)[-1] == p.name)
+    if not found:
+        return f"No backup of {p.name} found."
+    latest = found[-1]                                 # choose it BEFORE backing up the current version
+    backup(p)                                          # so the restore itself can be undone too
+    shutil.copy2(latest, p)
+    return f"Restored {p} to the version from {latest.name[:15].replace('_', ' ')}."
+
+
 expert = None  # set by the brain: (question, kind) -> str
 
 
@@ -527,7 +744,8 @@ def ask_expert(question: str, expert_type: str = "any") -> str:
 
 
 ALL_TOOLS = [
-    ask_expert,
+    ask_expert, run_as_admin, manage_window, clipboard, file_operation, set_brightness,
+    read_document, restore_backup,
     type_text, press_keys, mouse_click, scroll_screen, get_screen_size,
     schedule_task, list_automations, cancel_automation,
     list_directory, read_text_file, edit_file, write_text_file, search_in_files, delete_path,
@@ -538,3 +756,12 @@ ALL_TOOLS = [
     find_files, open_path,
     add_note, read_notes, remember, forget, set_reminder,
 ]
+
+# File connector tools (reading images/PDF/Office files, creating PDF/Word/Excel, editing images).
+import files as _files  # noqa: E402
+ALL_TOOLS += _files.FILE_TOOLS
+
+# Long-term conversation memory (searchable across restarts).
+import memory as _memory  # noqa: E402
+recall_conversations = _memory.recall_conversations
+ALL_TOOLS.append(recall_conversations)

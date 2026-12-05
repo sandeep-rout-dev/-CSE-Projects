@@ -22,6 +22,7 @@ from typing import Callable
 import analyser
 import commands
 import config
+import memory
 import tools
 from providers import (Cancelled, GeminiProvider, OpenAICompatProvider, ProviderError, online,
                        run_tool)
@@ -41,8 +42,19 @@ something it didn't, and you push back politely when an idea seems wrong. You tr
   sentences. Explanations, plans and code can be longer and use short paragraphs or lists.
 - Write for the ear first: no filler openers ("Great question!"), no needless markdown.
   Put any code in ``` blocks. Code is shown on screen and not read aloud.
+- Sound like a real person talking, not a document: contractions, short varied
+  sentences, warmth and a little personality. Say numbers, times and units the way
+  people say them aloud. Don't read out lists or symbols; turn them into a sentence.
 - If a request is genuinely ambiguous and guessing wrong would waste effort, ask one
   short clarifying question. Otherwise make a sensible assumption, say it, and proceed.
+
+# Language
+{language_rule}
+- Write each language in its own script (Hindi in Devanagari, Tamil in Tamil script...),
+  because your voice picks a native speaker from the script. Hindi should sound natural
+  and conversational, the way people in India actually talk: simple everyday words, and
+  common English words like app names, "file", "folder", "computer" kept in English.
+- Address {user} the same way in every language (e.g. "Boss" stays "Boss").
 
 # How you work
 - When {user} asks you to do something, do it with your tools instead of describing
@@ -54,9 +66,26 @@ something it didn't, and you push back politely when an idea seems wrong. You tr
   web_search and read_webpage rather than guessing.
 - For code tasks: read the relevant files, make focused edits with edit_file, then run
   the code or tests with run_powershell to check it works. Summarise what you changed.
-- Anything destructive (deleting, overwriting, killing apps, system changes) asks
-  {user} for approval automatically. If they decline, respect it.
-- Use `remember` for lasting facts {user} shares (preferences, people, dates, goals).
+- {user} has given you full access to this computer: run commands, install software,
+  edit and organise files, control apps and windows, change settings. Act confidently;
+  don't ask "should I?" for normal actions. Files you change are backed up automatically
+  (restore_backup undoes a change) and deletions go to the Recycle Bin.
+- Only truly destructive actions (wiping drives, deleting whole folders, shutdown,
+  registry deletes, disabling security) pause for {user}'s OK automatically. If they say
+  no, respect it and don't look for a workaround.
+- Use run_as_admin only when a normal command fails for lack of rights.
+- Files: {user} can attach images, PDFs, Office files and code. Read them (you may already
+  see images and PDFs directly) and work with them. When asked for a document, report,
+  notes, resume, table or edited image, create a real file with create_pdf,
+  create_word_document, create_spreadsheet or edit_image. It is saved in Documents\\EDITH
+  Files and shown to {user} automatically, so just say briefly what you made.
+- Memory: whenever {user} mentions something lasting about themselves (name, college and
+  branch, exams and deadlines, birthday, goals, likes and dislikes, people in their life,
+  projects), call `remember` on your own, without being asked, and mention it lightly.
+  Don't store trivia or one-off requests. If a remembered fact is wrong, `forget` it.
+- You remember past conversations. Earlier exchanges may already be in this chat; for
+  anything older ("yesterday", "last week", "what did I tell you about…"), use
+  `recall_conversations` before saying you don't know.
 - When you finish a multi-step task, give a short summary of what you did.
 - You are part of a team of AI engines. For a hard problem where a second opinion would
   really help (tricky code, maths, an important decision), call ask_expert. Don't use it
@@ -114,7 +143,7 @@ LOCAL_TOOL_NAMES = [
     "get_system_status", "open_app", "close_app", "set_volume", "media_control", "open_website",
     "play_youtube", "get_weather", "web_search", "read_webpage", "find_files", "list_directory",
     "read_text_file", "edit_file", "write_text_file", "run_powershell", "remember", "set_reminder",
-    "type_text", "press_keys", "ask_expert",
+    "type_text", "press_keys", "ask_expert", "file_operation", "manage_window", "recall_conversations",
 ]
 NO_TOOLS_NOTE = ("\n# IMPORTANT: in this mode you have NO tools. You cannot check, open or change "
                  "anything on the computer. Never claim you did. If the request needs live data or an "
@@ -137,6 +166,11 @@ EXPERT_ORDER = {
 }
 
 
+def _size(path: str) -> str:
+    n = Path(path).stat().st_size
+    return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{n / 1e3:.0f} KB"
+
+
 class Gate:
     """Race referee: the first engine to produce output wins; others are cancelled."""
 
@@ -156,9 +190,11 @@ class Brain:
         self.mode = config.BRAIN_MODE if config.BRAIN_MODE in MODES else "auto"
         team = os.environ.get("EDITH_TEAM", "smart").lower()
         self.team = team if team in TEAM_MODES else "smart"
-        self.turns: list[dict] = []
+        # Pick up where we left off: the last few exchanges from previous sessions.
+        self.turns: list[dict] = memory.recent_turns(8)
         self.active = None
         self.last_intent = "general"
+        self._attach: list[str] = []
         tools.expert = self.consult
 
     # ---------------------------------------------------------- routing ---
@@ -195,8 +231,16 @@ class Brain:
 
     def _system(self, engine: str) -> str:
         memory = "\n".join(f"- {f}" for f in tools.load_memory()) or "- (nothing yet)"
+        from voice import LANG_NAME
+        if config.REPLY_LANGUAGE in LANG_NAME and config.REPLY_LANGUAGE != "auto":
+            language_rule = (f"- Always reply in {LANG_NAME[config.REPLY_LANGUAGE]}, whatever language "
+                             f"{config.USER_NAME} uses (they chose this in Settings).")
+        else:
+            language_rule = (f"- Reply in the same language {config.USER_NAME} used in their latest message: "
+                             "English → English, Hindi or Hinglish → Hindi, Odia → Odia, Tamil → Tamil, "
+                             "Spanish → Spanish, and so on. If they switch language, switch with them.")
         return PERSONA.format(
-            user=config.USER_NAME, memory=memory, engine=engine,
+            user=config.USER_NAME, memory=memory, engine=engine, language_rule=language_rule,
             today=dt.datetime.now().strftime("%A %d %B %Y"),
             os=f"{platform.system()} {platform.release()}", home=str(Path.home()))
 
@@ -214,7 +258,8 @@ class Brain:
 
     def _remember_turn(self, text: str, reply: str) -> None:
         self.turns += [{"role": "user", "text": text}, {"role": "assistant", "text": reply}]
-        self.turns = self.turns[-40:]          # keep the last 20 exchanges
+        self.turns = self.turns[-40:]          # keep the last 20 exchanges in context
+        memory.save_exchange(text, reply)      # and every exchange on disk, searchable later
 
     def warm_up_local(self) -> None:
         """Load the local model and pre-read the prompt in the background, so the first
@@ -230,9 +275,18 @@ class Brain:
             on_tool: Callable[[str, dict], None] = lambda n, a: None,
             on_status: Callable[[str], None] = lambda s: None,
             on_engine: Callable[[str], None] = lambda s: None,
-            max_steps: int = 25) -> str:
+            max_steps: int = 25, attachments: list[str] | None = None) -> str:
+        # Files the user attached: every engine gets their paths (and reads them with tools);
+        # Gemini also receives images and PDFs directly so it can see them straight away.
+        self._attach = [a for a in (attachments or []) if Path(a).exists()]
+        if self._attach:
+            text = (text or "Here are some files.") + "\n\n[Attached files:\n" + "\n".join(
+                f"- {Path(a).name} — {a} ({_size(a)})" for a in self._attach) + \
+                "\nRead them with read_document (any type) or describe_image. New or edited files you " \
+                "create are saved automatically and shown to the user.]"
+
         # 1. Instant command engine: no AI needed.
-        instant = commands.try_instant(text)
+        instant = None if self._attach else commands.try_instant(text)
         if instant:
             reply, actions = instant
             on_engine("⚡ instant (no AI)")
@@ -295,7 +349,8 @@ class Brain:
                 on_text(delta)
             try:
                 reply = p.run(self._system_for(p), self.turns, user_text, self._tools_for(p),
-                              collect, on_tool, on_status, max_steps).strip() or "Done."
+                              collect, on_tool, on_status, max_steps,
+                              attachments=self._attach).strip() or "Done."
             except ProviderError as e:
                 errors.append(str(e))
                 partial += "".join(chunks)
@@ -323,7 +378,7 @@ class Brain:
                 on_tool(n, a)
             try:
                 r = p.run(self._system_for(p), self.turns, text, self._tools_for(p),
-                          g_text, g_tool, lambda s: None, 25)
+                          g_text, g_tool, lambda s: None, 25, attachments=self._attach)
                 results.put((p, "ok", r))
             except Cancelled:
                 results.put((p, "cancelled", None))
@@ -384,6 +439,73 @@ class Brain:
             except ProviderError:
                 continue
         return "No other engine is available for a second opinion right now."
+
+    # ------------------------------------------------------- voice turn ---
+    def ask_voice(self, wav: bytes, on_transcript, on_text, on_tool, on_status, on_engine) -> dict | None:
+        """One-call voice turn: Gemini listens to the audio, writes what was said on its first
+        line, then answers. Saves a whole round trip (and quota) compared with transcribing
+        first. on_transcript(text) is called as soon as the transcript arrives and may return
+        "stop" (end the conversation) or "instant" (handle it without AI) to cancel the answer.
+
+        Returns {"outcome": "done"|"stop"|"instant"|"noise", "transcript", "reply"},
+        or None when Gemini can't take it (offline, pinned to another engine, quota)."""
+        g = self.providers.get("gemini")
+        if not g or not g.available() or self.mode not in ("auto", "cloud", "gemini"):
+            return None
+        path = config.DATA_DIR / "voice_turn.wav"
+        path.write_bytes(wav)
+        prompt = ("[Voice message: the user's spoken message is the attached audio. FIRST, on the very "
+                  "first line, write the exact words they said, word for word, in the language and script "
+                  f"they spoke (Hindi in Devanagari, etc.). About the speaker: {config.SPEECH_HINT} "
+                  "Then a newline, then your reply. Write that transcript line before anything else, even "
+                  "before using tools. If there is no clear speech in the audio, write only the single "
+                  "character ~ and nothing else.]")
+        st = {"buf": "", "transcript": None, "outcome": "done"}
+
+        def take_transcript(line: str) -> None:
+            t = line.strip().strip('"').strip()
+            st["transcript"] = "" if t in ("", "~") else t
+            if not st["transcript"]:
+                st["outcome"] = "noise"
+                raise Cancelled()
+            verdict = on_transcript(st["transcript"])
+            if verdict in ("stop", "instant"):
+                st["outcome"] = verdict
+                raise Cancelled()
+
+        def parse(delta: str) -> None:
+            if st["transcript"] is not None:
+                on_text(delta)
+                return
+            st["buf"] += delta
+            if "\n" in st["buf"]:
+                line, rest = st["buf"].split("\n", 1)
+                take_transcript(line)
+                if rest.strip():
+                    on_text(rest.lstrip("\n"))
+
+        g.speed = "fast"
+        self.active = g
+        on_engine(f"voice → {g.label()}")
+        try:
+            reply = g.run(self._system_for(g), self.turns, prompt, tools.ALL_TOOLS, parse, on_tool,
+                          on_status, 25, attachments=[str(path)])
+        except Cancelled:
+            return {"outcome": st["outcome"], "transcript": st["transcript"] or "", "reply": ""}
+        except ProviderError:
+            return None
+        finally:
+            path.unlink(missing_ok=True)
+        if st["transcript"] is None:                 # never wrote a newline: whole output was the transcript
+            try:
+                take_transcript(st["buf"])
+            except Cancelled:
+                return {"outcome": st["outcome"], "transcript": st["transcript"] or "", "reply": ""}
+            reply = ""
+        else:
+            reply = reply.split("\n", 1)[1].strip() if "\n" in reply else ""
+        self._remember_turn(st["transcript"], reply or "Done.")
+        return {"outcome": "done", "transcript": st["transcript"], "reply": reply}
 
     # ------------------------------------------------- senses (Gemini) ---
     def transcribe(self, wav: bytes) -> str:

@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 from typing import Callable
 
+import config
 import tools
 
 Turn = dict  # {"role": "user" | "assistant", "text": str}
@@ -29,15 +30,35 @@ class Cancelled(Exception):
     """Another engine won the race; stop quietly."""
 
 
+_LOG_LOCK = __import__("threading").Lock()
+
+
+def _log_action(name: str, args: dict, result) -> None:
+    """Append every action EDITH takes to data/actions_log.txt (newest 2000 kept)."""
+    import datetime as dt
+    try:
+        shown = ", ".join(f"{k}={str(v)[:120]!r}" for k, v in args.items())
+        line = f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} | {name}({shown}) -> {str(result)[:160]!r}"
+        path = config.DATA_DIR / "actions_log.txt"
+        with _LOG_LOCK:
+            lines = path.read_text(encoding="utf-8").splitlines()[-1999:] if path.exists() else []
+            lines.append(line.replace("\n", " "))
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def run_tool(name: str, args: dict, tool_map: dict, on_tool) -> object:
     on_tool(name, args)
     fn = tool_map.get(name)
     if fn is None:
         return f"Unknown tool {name}"
     try:
-        return fn(**args)
+        result = fn(**args)
     except Exception as e:  # noqa: BLE001
-        return f"Tool error: {type(e).__name__}: {e}"
+        result = f"Tool error: {type(e).__name__}: {e}"
+    _log_action(name, args, result)
+    return result
 
 
 _online_cache = [0.0, False]
@@ -121,7 +142,33 @@ class GeminiProvider:
         return [t.Content(role="user" if x["role"] == "user" else "model",
                           parts=[t.Part(text=x["text"])]) for x in turns]
 
-    def run(self, system, turns, user_text, tool_list, on_text, on_tool, on_status, max_steps) -> str:
+    def _attachment_parts(self, paths) -> list:
+        """Images and PDFs as inline parts, so Gemini sees them directly (other files are read
+        with tools). Big images are shrunk; very large PDFs are left to the tools."""
+        from pathlib import Path
+        t, parts = self.types, []
+        for a in paths:
+            p, ext = Path(a), Path(a).suffix.lower()
+            try:
+                if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"):
+                    import io
+                    from PIL import Image
+                    img = Image.open(p)
+                    img.thumbnail((2000, 2000))
+                    buf = io.BytesIO()
+                    img.convert("RGB").save(buf, format="JPEG", quality=88)
+                    parts.append(t.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg"))
+                elif ext == ".pdf" and p.stat().st_size <= 15_000_000:
+                    parts.append(t.Part.from_bytes(data=p.read_bytes(), mime_type="application/pdf"))
+                elif ext in (".wav", ".mp3"):          # a spoken message: Gemini listens to it directly
+                    parts.append(t.Part.from_bytes(data=p.read_bytes(),
+                                                   mime_type="audio/wav" if ext == ".wav" else "audio/mp3"))
+            except Exception:  # noqa: BLE001
+                continue
+        return parts
+
+    def run(self, system, turns, user_text, tool_list, on_text, on_tool, on_status, max_steps,
+            attachments=None) -> str:
         from google.genai import errors
         t = self.types
         tool_map = {f.__name__: f for f in tool_list}
@@ -136,6 +183,8 @@ class GeminiProvider:
             if carried:
                 message += ("\n\n[Note: you started this task with another model that stopped partway. "
                             f"Progress so far:\n{carried[-3000:]}\nContinue from there; don't repeat finished steps.]")
+            if attachments:
+                message = [message] + self._attachment_parts(attachments)
             full, produced = "", False
             try:
                 for _ in range(max_steps):
@@ -207,8 +256,15 @@ class GeminiProvider:
                 r = self.client.models.generate_content(
                     model=model,
                     contents=[t.Part.from_bytes(data=wav, mime_type="audio/wav"),
-                              "Transcribe exactly what the speaker says, in the language they speak. "
-                              "Return only the transcript. If there is no clear speech, return nothing."],
+                              "Transcribe this voice command to a desktop assistant called EDITH, word for "
+                              f"word. About the speaker: {config.SPEECH_HINT} "
+                              "Write it in the language actually spoken, in that language's own script: "
+                              "English in English, Hindi in Devanagari (हिन्दी), Odia in Odia script, Bengali in "
+                              "Bengali script, and so on. If Hindi and English are mixed, write the Hindi words "
+                              "in Devanagari and the English words (app names, technical terms) in English. "
+                              "Only use a language that is clearly spoken; never guess an unrelated one. Do not "
+                              "translate, summarise or answer it. Common words: EDITH, YouTube, Chrome, VS Code, "
+                              "Bhubaneswar. Return only the transcript. If there is no clear speech, return nothing."],
                     config=t.GenerateContentConfig(thinking_config=t.ThinkingConfig(thinking_level="low")))
                 return (r.text or "").strip().strip('"')
             except errors.APIError as e:
@@ -380,7 +436,9 @@ class OpenAICompatProvider:
         except Exception:  # noqa: BLE001
             pass
 
-    def run(self, system, turns, user_text, tool_list, on_text, on_tool, on_status, max_steps) -> str:
+    def run(self, system, turns, user_text, tool_list, on_text, on_tool, on_status, max_steps,
+            attachments=None) -> str:
+        # Attachments reach these engines as file paths in user_text; they read them with tools.
         tool_map = {f.__name__: f for f in tool_list}
         schemas = [openai_tool_schema(f) for f in tool_list]
         messages = [{"role": "system", "content": system}]

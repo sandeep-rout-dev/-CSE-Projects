@@ -19,8 +19,20 @@ _STOP = re.compile(r"(ok(ay)?,? )?(edith,? )?(stop( listening| talking| the conv
                    r"(,? edith)?[.!]*", re.I)
 
 
+_STOP_OTHER = {  # Hindi (Devanagari and romanised) and a few other languages
+    "रुको", "रुक जाओ", "बस", "बस करो", "बंद करो", "अलविदा", "चुप", "चुप हो जाओ", "बाय", "ठीक है बस",
+    "ruko", "ruk jao", "bas", "bas karo", "band karo", "alvida", "chup", "theek hai bas",
+    "adiós", "para", "au revoir", "arrête", "tschüss", "stopp",
+}
+
+
 def _is_stop_phrase(text: str) -> bool:
-    return bool(_STOP.fullmatch(text.strip()))
+    # Transcripts come with any punctuation ("Okay. Goodbye.", "Stop!"), so compare the words only.
+    plain = re.sub(r"[.,!?;:।॥\"“”‘’()\[\]\-–—…]+", " ", text.lower())   # punctuation only (keeps Hindi vowel signs)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    plain = re.sub(r"^(edith|एडिथ) |( edith| एडिथ)$", "", plain).strip()
+    return bool(_STOP.fullmatch(plain)) or plain in _STOP_OTHER or \
+        bool(re.fullmatch(r"(ok(ay)? )?(thank you |thanks )?(that'?s all|goodbye|good bye|bye|stop)( for now)?", plain))
 
 
 class SentenceSpeaker:
@@ -28,6 +40,7 @@ class SentenceSpeaker:
 
     def __init__(self, speaker) -> None:
         self.speaker, self.buf, self.in_code = speaker, "", False
+        self.spoken = False          # has anything been spoken yet in this reply?
 
     def feed(self, text: str) -> None:
         if not self.speaker:
@@ -44,10 +57,20 @@ class SentenceSpeaker:
                 continue
             if self.in_code:
                 return
-            ends = [i for i, ch in enumerate(self.buf) if ch in ".!?\n" and
-                    (i + 1 == len(self.buf) or self.buf[i + 1] in " \n")]
-            if not ends or ends[-1] + 1 == len(self.buf):
-                return   # wait for more text so we don't split mid-number like "3.5"
+            # Sentence ends: . ! ? and Hindi danda । (followed by a space), or CJK 。！？ (no space needed).
+            # A "." at the very end of the buffer might be part of "3.5", so only cut where the
+            # next character has already arrived.
+            ends = [i for i, ch in enumerate(self.buf)
+                    if (ch in ".!?\n।॥" and i + 1 < len(self.buf) and self.buf[i + 1] in " \n")
+                    or (ch in "。！？" and i + 1 < len(self.buf))]
+            if not ends and not self.spoken and len(self.buf) > 60:
+                # Long first sentence still coming: start talking at a comma to cut the wait.
+                commas = [i for i, ch in enumerate(self.buf) if ch in ",;:，、" and 25 <= i < len(self.buf) - 1
+                          and self.buf[i + 1] == " "]
+                if commas:
+                    ends = [commas[-1]]
+            if not ends:
+                return
             cut = ends[-1] + 1
             self._say(self.buf[:cut])
             self.buf = self.buf[cut:]
@@ -60,6 +83,7 @@ class SentenceSpeaker:
     def _say(self, text: str) -> None:
         text = text.strip()
         if text and any(c.isalnum() for c in text):
+            self.spoken = True
             self.speaker.say(text)
 
 

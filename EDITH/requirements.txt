@@ -5,3 +5,10 @@ sounddevice
 numpy
 pywin32
 pyautogui
+pywebview
+edge-tts
+pypdf
+fpdf2
+python-docx
+openpyxl
+langdetect
