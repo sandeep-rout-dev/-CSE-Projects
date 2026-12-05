@@ -313,7 +313,8 @@ class LiveVoice:
     _mic_q = None
     _resend = None                              # your last turn's audio, to send again after a stall
     _retried = False                            # already resent the current turn once
-    _reply_seen = 0.0                           # last sign Google is working on your turn
+    _reply_seen = 0.0                           # last sign Google is answering your turn
+    _heard_at = 0.0                             # last time Google transcribed your words
 
     def _fail(self, reason: str) -> None:
         self.failed_reason = reason
@@ -432,11 +433,25 @@ class LiveVoice:
                 tail = self._sped_tail()
                 with self._lock:
                     self._buf.extend(tail)
-            if (self.awaiting_reply and self.local_end and now - self.local_end > STALL_SECONDS
-                    and self._reply_seen < self.local_end and not self._retried and self._utt):
-                self._retried, self._resend, self._reconnect_now = True, list(self._utt), True
-                _log(f"no sign of an answer {STALL_SECONDS} s after you stopped: reconnecting and resending your words")
-                return                                  # → _main reconnects (same conversation)
+            # Stuck = nothing from her side for STALL_SECONDS; if Google has at least written down
+            # what you said it is probably just slow, so give it longer before reconnecting.
+            limit = STALL_SECONDS * (2 if self._heard_at > self.local_end else 1)
+            if (self.awaiting_reply and self.local_end and now - self.local_end > limit
+                    and self._reply_seen < self.local_end):
+                if not self._retried and self._utt:
+                    self._retried, self._resend, self._reconnect_now = True, list(self._utt), True
+                    _log(f"no sign of an answer {STALL_SECONDS} s after you stopped: reconnecting and resending your words")
+                    self.ctl.live_reconnecting("stalled")
+                    return                              # → _main reconnects (same conversation)
+                # Already resent once and still nothing: don't go silent. Start a fresh session
+                # (the resumed one may be what is stuck; recent turns are in the instructions)
+                # and ask you to say it again.
+                self.awaiting_reply, self._reconnect_now, self.handle = False, True, None
+                _log("still no answer after resending: fresh session, asking you to repeat")
+                emit = getattr(self.ctl, "emit", None)
+                if emit:
+                    emit("note", text="Google didn't answer that. Please say it again.", error=True)
+                return
 
     async def _receiver(self, s, types, tool_map) -> None:
         while True:
@@ -449,9 +464,13 @@ class LiveVoice:
                     self._reconnect_now = True
                     return
                 sc = msg.server_content
-                if msg.tool_call or (sc and (sc.input_transcription or sc.model_turn or sc.output_transcription
+                # Only her side counts as "answering": Google can transcribe what you said and
+                # still never reply, which is exactly the stall to rescue.
+                if msg.tool_call or (sc and (sc.model_turn or sc.output_transcription
                                              or sc.turn_complete or sc.interrupted)):
-                    self._reply_seen = time.time()      # Google is alive and working on it
+                    self._reply_seen = time.time()      # Google is answering your turn
+                if sc and sc.input_transcription:
+                    self._heard_at = time.time()        # Google got your words (maybe still slow)
                 if msg.tool_call:
                     self.awaiting_reply = False
                     for fc in msg.tool_call.function_calls or []:
