@@ -36,6 +36,21 @@ IN_RATE, OUT_RATE = 16000, 24000
 FRAME = 640                                    # 20 ms of 16 kHz mono int16 per message
 MIME = f"audio/pcm;rate={IN_RATE}"
 CUSHION_BYTES = int(OUT_RATE * 0.3) * 2         # 0.3 s of her voice queued before playing
+VOICED_MIN = 0.45                               # pitch strength that counts as a voice (0-1)
+ECHO_GUARD = 0.7                                # s after she stops when her echo is still around
+
+
+def _voicing(frame: np.ndarray) -> float:
+    """How strongly a 20 ms frame repeats at a voice pitch (80-500 Hz): ~0.6-0.95 for spoken
+    vowels, low for noise, hiss, taps and clicks. Normalised autocorrelation peak."""
+    x = frame - frame.mean()
+    e = float(np.dot(x, x))
+    if e <= 0:
+        return 0.0
+    ac = np.correlate(x, x, "full")[len(x) - 1:]
+    lo, hi = IN_RATE // 500, min(len(x) - 40, IN_RATE // 80)      # lags 32..200 samples
+    seg = ac[lo:hi] / (e * (1 - np.arange(lo, hi) / len(x)))      # unbiased: longer lags overlap less
+    return float(np.clip(seg.max(), 0, 1))
 # How long you must be quiet before EDITH treats your sentence as finished (seconds; 0.54 by
 # default). Shorter = she answers sooner; longer = she waits through longer pauses (commas,
 # "umm") without cutting your sentence in two.
@@ -398,9 +413,12 @@ class LiveVoice:
         lead = deque(maxlen=15)                 # the last 0.3 s, so your first syllable isn't cut
         recent = deque(maxlen=150)              # 3 s of quiet levels → the room's noise floor
         noise = 150.0
-        talk = deque(maxlen=3)                  # "you started talking": 2 of 3 frames clearly above it
+        talk = deque(maxlen=3)                  # "something started": 2 of 3 frames clearly above it
         barge = deque(maxlen=6)                 # talking over her: 4 of 6 frames well above her echo
         active, t_start, quiet_since = False, 0.0, 0.0
+        cand: list = []                         # a sound being checked: is it a voice?
+        cand_rms: list = []                     # its loud frames' levels
+        voiced = quiet_run = 0
         pending = b""
         lag_logged = 0.0
         while True:
@@ -416,23 +434,58 @@ class LiveVoice:
             a = np.frombuffer(data, dtype=np.int16).astype(np.float32)
             rms = float(np.sqrt(np.mean(a * a)))
             now = time.time()
-            if not active:
-                if not self.playing():
+            over_her = False
+            if not active and cand:
+                # Checking a sound: start your turn only once it proves to be a voice (about
+                # 0.1 s of voiced, pitched sound). Fans, taps, clicks, breaths and hiss have no
+                # pitch, so they're dropped instead of reaching Google as "<noise>".
+                cand.append(data)
+                recent.append(rms)                  # a steady new noise (fan) joins the floor
+                loud = rms > max(220.0, noise * 2.5)
+                if loud:
+                    cand_rms.append(rms)
+                if loud and _voicing(a) >= VOICED_MIN:
+                    voiced += 1
+                quiet_run = quiet_run + 1 if rms < max(130.0, noise * 1.4) else 0
+                # a voice also rises and falls with syllables; a fan or hum stays flat
+                lv = np.array(cand_rms[:25]) if len(cand_rms) > 2 else None
+                varies = lv is not None and float(lv.std() / lv.mean()) >= 0.3
+                if voiced < 5 or not varies:
+                    if quiet_run >= 15 or len(cand) >= 45:     # 0.3 s quiet / 0.9 s undecided
+                        if config.LIVE_DEBUG:
+                            _log(f"[ignored a sound] {len(cand) * 0.02:.2f}s, voiced frames {voiced}")
+                        lead.extend(cand)                      # (lead keeps only the last 0.3 s)
+                        cand, cand_rms, voiced, quiet_run = [], [], 0, 0
+                        noise = max(40.0, float(np.percentile(recent, 20)))
+                    continue
+            elif not active:
+                # Just after she stops, her voice still echoes in the room: keep the stricter
+                # "talking over her" test for a moment so the echo isn't taken for you.
+                if not self.playing() and now - self._last_play > ECHO_GUARD:
                     recent.append(rms)
                     if len(recent) >= 20:
                         noise = max(40.0, float(np.percentile(recent, 20)))
                     barge.clear()
                     talk.append(rms > max(220.0, noise * 2.2))
                     self.ctl.live_level(min(1.0, rms / 2000))
-                    starting = sum(talk) >= 2
-                    over_her = False
-                else:
-                    talk.clear()
-                    barge.append(config.BARGE_IN and rms > max(600.0, noise * 3.0))
-                    starting = over_her = sum(barge) >= 4
-                if not starting:
+                    if sum(talk) >= 2:                         # a sound: check it is a voice
+                        cand = [data]
+                        cand_rms = [rms] if rms > max(220.0, noise * 2.5) else []
+                        voiced = int(rms > max(220.0, noise * 2.5) and _voicing(a) >= VOICED_MIN)
+                        quiet_run = 0
+                        talk.clear()
+                    else:
+                        lead.append(data)
+                    continue
+                talk.clear()
+                barge.append(config.BARGE_IN and rms > max(600.0, noise * 3.0))
+                if sum(barge) < 4:
                     lead.append(data)
                     continue
+                over_her = True
+                cand = [data]
+            # ---- your turn starts: the 0.3 s before the sound, the sound so far, then live audio
+            if not active:
                 active, t_start, quiet_since = True, now, 0.0
                 self.awaiting_reply, self._heard, self._retried = False, "", False
                 talk.clear()
@@ -441,8 +494,9 @@ class LiveVoice:
                     self._barge_in()            # you cut in: she stops now
                 if config.LIVE_DEBUG:
                     _log(f"[you start] {'over her ' if over_her else ''}(generating={self._generating})")
-                self._utt = list(lead) + [data]
+                self._utt = list(lead) + cand
                 lead.clear()
+                cand, cand_rms, voiced, quiet_run = [], [], 0, 0
                 await s.send_realtime_input(activity_start=types.ActivityStart())
                 for f in self._utt:
                     await s.send_realtime_input(audio=types.Blob(data=f, mime_type=MIME))
@@ -460,6 +514,7 @@ class LiveVoice:
                 active = False
                 await s.send_realtime_input(activity_end=types.ActivityEnd())   # "your turn, EDITH"
                 self.local_end, self.awaiting_reply = quiet_since, True
+                self._utt_len = quiet_since - t_start
                 self.ctl.live_level(0.0)
                 if config.LIVE_DEBUG:
                     _log(f"[you stop] after {quiet_since - t_start:.1f}s (generating={self._generating}, "
@@ -470,6 +525,7 @@ class LiveVoice:
     awaiting_reply = False                      # you've finished; her answer hasn't started yet
 
     _utt: list = []                             # your current/last turn's audio frames
+    _utt_len = 0.0                              # how long you spoke (s)
 
     async def _housekeeping(self, s, types) -> None:
         """Every 50 ms: release the tail of her sped-up speech (the speed-up holds back ~70 ms
@@ -522,7 +578,24 @@ class LiveVoice:
                     self._reply_seen = time.time()      # Google is answering your turn
                 if sc and sc.input_transcription:
                     self._heard_at = time.time()        # Google got your words (maybe still slow)
-                if msg.tool_call:
+                # Safety net: her answer (or an action) is starting, but what Google heard was only
+                # noise or a few words of gibberish in an unexpected script → don't act on it.
+                if sc and sc.input_transcription and sc.input_transcription.text:
+                    heard_now = self._heard + sc.input_transcription.text
+                else:
+                    heard_now = self._heard
+                if (self.awaiting_reply and not self._drop_old_turn and heard_now
+                        and (msg.tool_call or (sc and (sc.model_turn or sc.output_transcription)))
+                        and _is_noise(heard_now, self._utt_len)):
+                    _log(f"ignored a turn Google heard as noise: {heard_now.strip()[:40]!r}")
+                    self.awaiting_reply, self._generating, self._drop_old_turn = False, True, True
+                    self.clear_playback()
+                    self.ctl.live_interrupted()
+                if msg.tool_call and self._drop_old_turn:
+                    await s.send_tool_response(function_responses=[types.FunctionResponse(
+                        id=fc.id, name=fc.name, response={"result": "Ignored: the user didn't say anything (it was noise)."})
+                        for fc in msg.tool_call.function_calls or []])
+                elif msg.tool_call:
                     self.awaiting_reply = False
                     for fc in msg.tool_call.function_calls or []:
                         asyncio.create_task(self._run_tool(s, types, tool_map, fc))
@@ -534,8 +607,10 @@ class LiveVoice:
                         self.ctl.live_interrupted()
                     self._generating = self._drop_old_turn = False
                 if sc.input_transcription and sc.input_transcription.text:
-                    self.ctl.live_user_text(sc.input_transcription.text)
                     self._heard += sc.input_transcription.text
+                    shown = sc.input_transcription.text.replace("<noise>", "")
+                    if shown.strip():
+                        self.ctl.live_user_text(shown)
                     self.ack_lang = _ack_language(self._heard, self.ack_lang)
                 if self._drop_old_turn:
                     if sc.turn_complete:                # the old answer has finished arriving
@@ -621,6 +696,26 @@ def _trace(msg, local_end: float) -> None:
         parts.append("GO_AWAY")
     if parts and parts != ["audio"]:
         _log(f"[{t:+6.2f}s] " + " | ".join(parts))
+
+
+# Scripts Boss doesn't speak: a short "sentence" in one of these is Google misreading noise
+# (seen: "うん 。", "ไม่ เห็น เลย", "하트 나왔어.", "близько.", "بتاع ال").
+_FOREIGN_SCRIPT = re.compile(r"[぀-ヿ一-鿿가-힯฀-๿"
+                             r"؀-ۿЀ-ӿ֐-׿Ͱ-Ͽ]")
+_SCRIPT_LANGS = {"ja", "zh", "ko", "th", "ar", "ur", "ru", "he", "el"}
+
+
+def _is_noise(heard: str, spoke_for: float) -> bool:
+    """True when Google's transcript of a turn is noise, not words: "<noise>", only
+    punctuation, or a short phrase in a script you don't speak."""
+    text = re.sub(r"<noise>", " ", heard, flags=re.I)
+    letters = re.sub(r"[\W\d_]+", "", text)
+    if len(letters) < 2:
+        return True
+    if config.REPLY_LANGUAGE in _SCRIPT_LANGS:
+        return False
+    foreign = len(_FOREIGN_SCRIPT.findall(text))
+    return foreign >= len(letters) * 0.5 and spoke_for < 2.5
 
 
 def _ack_path(voice: str, lang: str, i: int):

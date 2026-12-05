@@ -3,6 +3,14 @@
 All notable changes to E.D.I.T.H. Versions follow [Semantic Versioning](https://semver.org):
 MAJOR for big redesigns, MINOR for new features, PATCH for fixes.
 
+## [3.1.3] - 2026-12-05
+### Fixed
+- She kept answering when the room was quiet: fans, taps, typing, breathing and her own echo
+  started turns that Google heard as "<noise>" or random foreign words. A sound now starts a
+  turn only once it is clearly a voice (pitched, ~0.1 s, rising and falling like syllables);
+  her echo is ignored for 0.7 s after she stops; and if Google still hears only noise or a
+  short phrase in a script you don't use, the reply (and any action) is dropped.
+
 ## [3.1.2] - 2026-12-05
 ### Fixed
 - Her voice broke up when Google streamed audio unevenly or slower than she speaks. Playback
