@@ -33,9 +33,11 @@ notify = lambda message: print(message)  # noqa: E731  (message) -> None
 
 
 def _ask(message: str, danger: bool = False) -> bool:
-    """Permission check. In full-access mode only dangerous actions ask."""
+    """Permission check. "full": only dangerous actions ask. "auto" (No limits): nothing asks
+    except the few things that can't be undone at all (shutdown/restart, wiping or formatting
+    drives, disabling security) - a misheard "turn on the laptop" once shut the PC down."""
     mode = config.CONFIRM_MODE
-    if mode == "auto" or (mode == "full" and not danger):
+    if not danger and mode in ("auto", "full"):
         return True
     return confirm(message)
 
@@ -925,6 +927,11 @@ ALL_TOOLS += _files.FILE_TOOLS
 import web as _web  # noqa: E402
 research_web, browse_page = _web.research_web, _web.browse_page
 ALL_TOOLS += _web.WEB_TOOLS
+
+# Computer vision: webcam, face detection, object detection, live camera window.
+import vision as _vision  # noqa: E402
+camera_look, detect_objects, detect_faces, live_camera = _vision.VISION_TOOLS
+ALL_TOOLS += _vision.VISION_TOOLS
 
 # Long-term conversation memory (searchable across restarts).
 import memory as _memory  # noqa: E402

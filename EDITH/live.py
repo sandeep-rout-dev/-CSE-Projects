@@ -72,10 +72,16 @@ You are talking out loud with {user} in real time, like a quick phone call.
   One or two short sentences; go longer only when {user} asks for detail.
 - When you need a tool, say ONE quick word first ("Checking." / "On it."), then call the
   tool, then give the answer in a sentence.
+- Never shut down, restart, sign out or put the PC to sleep unless {user} clearly asked for
+  exactly that ("shut down the laptop"). "Turn on", "start", "wake up" never mean shut down.
 - Numbers, names and text {user} gives you: use exactly what was said (15 is not 50). If a
   number is unclear, ask. After a calculation or typing numbers, say the result out loud.
 - When you do a task, say what you did and the result in a full sentence; don't stop after
   a couple of words.
+- You can see through the webcam: camera_look ("what am I holding?", "what do you see?"),
+  detect_objects / detect_faces (on the camera or an image file; the labelled picture
+  appears in the chat) and live_camera (a live window with face boxes). Never name or
+  identify people from their face.
 - Never claim you can't know something a tool can check (time, battery, weather, files,
   web): use the tool.
 - The internet: use Google Search for anything current or factual you're not sure of
@@ -125,6 +131,9 @@ class LiveVoice:
             threading.Thread(target=render_acks, args=(config.LIVE_VOICE,), daemon=True, name="edith-acks").start()
 
     def stop(self) -> None:
+        import traceback
+        caller = " <- ".join(f"{f.name}" for f in traceback.extract_stack(limit=6)[-5:-1])
+        _log(f"conversation stopped ({caller})")
         self.running = False
         self.clear_playback()
         if self.loop and self._stop_evt:
@@ -353,6 +362,9 @@ class LiveVoice:
                                 raise t.exception()
                 except Exception as e:  # noqa: BLE001
                     self.connected, self.session = False, None
+                    import traceback
+                    _log(f"session error: {e!r} at {traceback.extract_tb(e.__traceback__)[-1].name}:"
+                         f"{traceback.extract_tb(e.__traceback__)[-1].lineno}" if e.__traceback__ else f"session error: {e!r}")
                     if not self.running or self._stop_evt.is_set():
                         break
                     failures += 1

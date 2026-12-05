@@ -3,6 +3,22 @@
 All notable changes to E.D.I.T.H. Versions follow [Semantic Versioning](https://semver.org):
 MAJOR for big redesigns, MINOR for new features, PATCH for fixes.
 
+## [3.4.0] - 2026-12-06
+### Added
+- **Computer vision** (`vision.py`, OpenCV + Gemini):
+  - `camera_look`: look through the webcam and answer ("what am I holding?").
+  - `detect_objects`: label things in a photo or the camera view, boxes drawn on a copy.
+  - `detect_faces`: count faces with boxes (offline YuNet model if present, else Gemini);
+    detection only, never identifies people.
+  - `live_camera`: live camera window with face boxes and landmarks (Esc closes).
+  Pictures are saved in Documents\EDITH Files\Vision and shown in the chat.
+- Log why a voice session stops or errors (data/live_log.txt).
+
+### Fixed
+- No limits mode let a misheard request shut the laptop down. Shutdown/restart, wiping or
+  formatting drives and disabling security now always need your OK; she is also told never
+  to shut down unless clearly asked.
+
 ## [3.3.0] - 2026-12-05
 ### Added
 - **No limits** permission mode (Settings → Permissions): she never asks before deleting,

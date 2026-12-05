@@ -545,7 +545,7 @@ function setChat(open) {
 }
 const FRIENDLY = { open_app: "Opening app", close_app: "Closing app", get_system_status: "Checking system", set_volume: "Setting volume",
   web_search: "Searching the web", read_webpage: "Reading a page", get_weather: "Checking weather", play_youtube: "Opening YouTube",
-  open_website: "Opening website", show_search_results: "Opening Google", set_wallpaper: "Changing wallpaper", set_theme: "Switching theme", research_web: "Researching online", browse_page: "Browsing a page", read_text_file: "Reading a file", edit_file: "Editing a file",
+  open_website: "Opening website", show_search_results: "Opening Google", camera_look: "Looking through the camera", detect_objects: "Detecting objects", detect_faces: "Detecting faces", live_camera: "Live camera", set_wallpaper: "Changing wallpaper", set_theme: "Switching theme", research_web: "Researching online", browse_page: "Browsing a page", read_text_file: "Reading a file", edit_file: "Editing a file",
   write_text_file: "Writing a file", list_directory: "Looking in a folder", find_files: "Finding files", run_powershell: "Running a command",
   look_at_screen: "Looking at your screen", remember: "Remembering", ask_expert: "Asking another AI", schedule_task: "Scheduling",
   take_screenshot: "Taking a screenshot", search_in_files: "Searching code", type_text: "Typing", press_keys: "Pressing keys",
@@ -660,7 +660,7 @@ function applySettings(s) {
   $("#bargesw").classList.toggle("on", !!s.barge);
   document.querySelectorAll("#permseg button").forEach((b) => b.classList.toggle("on", b.dataset.v === s.permission));
   $("#permhelp").textContent = s.permission === "ask" ? "EDITH asks before running commands, closing apps, or changing and deleting files."
-    : s.permission === "auto" ? "EDITH never asks: she deletes, changes, installs and runs admin commands straight away. Deleted files still go to the Recycle Bin and changed files are backed up, so mistakes can be undone."
+    : s.permission === "auto" ? "EDITH doesn't ask: she deletes, changes, installs and runs admin commands straight away (deleted files go to the Recycle Bin, changed files are backed up). Only shutting down or restarting the PC, wiping drives or disabling security still need your OK."
     : "EDITH controls the computer freely. She only asks before destructive actions like wiping drives, deleting folders, or shutting down. Changed files are backed up.";
   if (s.languages) {
     const sel = $("#langsel");

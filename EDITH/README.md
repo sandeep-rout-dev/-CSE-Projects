@@ -1,6 +1,6 @@
 # E.D.I.T.H. — personal AI assistant for Windows
 
-**Version 3.3.0 "Explorer"** (5 Dec 2026) · see [CHANGELOG.md](CHANGELOG.md)
+**Version 3.4.0 "Explorer"** (5 Dec 2026) · see [CHANGELOG.md](CHANGELOG.md)
 
 A voice-controlled desktop assistant with a sci-fi HUD. It routes each request to the
 best of eight AI engines, cloud or local, and acts on your PC.
@@ -103,10 +103,23 @@ How it stays fast:
   can keep clicking through a site (articles, docs, next pages, download pages).
 - `show_search_results` / `open_website` open things in your own browser for you to see.
 
+## Computer vision (camera, faces, objects)
+Say "what do you see?", "what am I holding?", "detect the objects on my desk", "how many faces
+are in this photo?" or "open the live camera".
+- `camera_look`: one webcam photo + Gemini's answer. The camera is only on while she looks.
+- `detect_objects`: labelled boxes on a copy of a photo or the camera view.
+- `detect_faces`: face boxes and a count. Offline with OpenCV's YuNet model
+  (`data/models/face_detection_yunet_2023mar.onnx`, 227 KB, from
+  https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), otherwise via
+  Gemini. It never identifies who someone is.
+- `live_camera`: a live window with face boxes and landmarks (needs the YuNet model); Esc closes.
+Results are saved in Documents\EDITH Files\Vision and shown in the chat.
+
 ## Full power: no confirmations, admin without prompts
-- ⚙ Settings → Permissions → **No limits**: she never asks before deleting, changing,
+- ⚙ Settings → Permissions → **No limits**: she doesn't ask before deleting, changing,
   installing or running commands. Deleted files still go to the Recycle Bin and changed files
-  are backed up (`restore_backup`), so mistakes can be undone.
+  are backed up (`restore_backup`), so mistakes can be undone. Only shutdown/restart, wiping
+  drives and disabling security still need your OK (a misheard request once shut the PC down).
 - Admin commands without a UAC prompt each time: run `.venv\Scripts\python make_admin_task.py`
   once and click **Yes** on the Windows prompt. It creates the scheduled task "EDITH Admin"
   (highest privileges, only while you're logged in); `run_as_admin` hands commands to it via
