@@ -1,5 +1,7 @@
 # E.D.I.T.H. — personal AI assistant for Windows
 
+**Version 3.1.0 "Explorer"** (5 Dec 2026) · see [CHANGELOG.md](CHANGELOG.md)
+
 A voice-controlled desktop assistant with a sci-fi HUD. It routes each request to the
 best of eight AI engines, cloud or local, and acts on your PC.
 
@@ -88,6 +90,18 @@ How it stays fast:
 - If Live isn't available (offline, quota), she switches to the classic pipeline by herself.
 - ⚙ Settings → Voice: **Live · instant** or **Classic · Emma**, and the Live voice (▶ preview).
 - In Live mode, approvals for destructive actions use the on-screen Allow / Don't allow buttons.
+
+## The internet
+- **Quick facts and news** (prices, scores, "what happened today"): in voice conversations she
+  uses Google Search built into the Live model; answers start in ~2-3 s.
+- **Research** ("look into…", "compare…", "find out everything about…"): `research_web`
+  searches, reads several pages in parallel, follows up, and answers with sources (~10-25 s).
+  She says the gist out loud; the full write-up with links appears in the chat. Depth:
+  quick / normal / deep. If your Gemini key has Google Search quota it is used directly;
+  otherwise EDITH searches and reads the pages herself and Gemini only writes the summary.
+- **Free browsing**: `browse_page` opens any page and returns its text plus its links, so she
+  can keep clicking through a site (articles, docs, next pages, download pages).
+- `show_search_results` / `open_website` open things in your own browser for you to see.
 
 ## Talking to her (hands-free)
 Open E.D.I.T.H. and just talk. She greets you and listens; after each reply she listens
@@ -209,6 +223,7 @@ OpenRouter key to switch it on (Groq is also the fastest engine for quick reques
   results → repeat). Gemini via google-genai; everything else via the OpenAI-compatible API
 - `live.py`: Gemini Live real-time voice engine (EDITH's own turn detection, instant reactions,
   interruptions, sped-up voice, reconnects and stall recovery)
+- `web.py`: internet research (search → read pages → summarise with sources) and free browsing
 - `timestretch.py`: speeds her voice up without changing its pitch (streaming WSOLA)
 - `memory.py`: saved conversations and search across them
 - `files.py`: file connector (read images/Office/PDF, create PDF/Word/Excel, edit images)

@@ -7,6 +7,7 @@ import ctypes
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -176,18 +177,46 @@ def run_powershell(command: str, timeout_seconds: int = 120) -> str:
     anything no other tool covers: installing software (winget install --id X -e
     --accept-package-agreements --accept-source-agreements), processes, network, settings,
     git, python scripts, etc. Truly destructive commands ask the user first."""
+    import tempfile
+    import uuid
+    command = _unwrap_powershell(command)
     danger = is_dangerous(command)
     if not _ask(f"Run this command? It can't easily be undone.\n\n{command}" if danger
                 else f"Run this PowerShell command?\n\n{command}", danger=danger):
         return "User said no. Don't retry it; tell them what you would have done."
+    # Run it from a script file: quotes, $variables and multiple lines arrive exactly as written
+    # (passing it on the command line mangled them: "Incomplete string token").
+    ps1 = Path(tempfile.gettempdir()) / f"edith_cmd_{uuid.uuid4().hex}.ps1"
+    ps1.write_text("$ProgressPreference = 'SilentlyContinue'\n[Console]::OutputEncoding = "
+                   "[Text.Encoding]::UTF8\n" + command + "\n", encoding="utf-8-sig")
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-Command", command],
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)],
                            capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=max(5, min(int(timeout_seconds), 900)))
         out = (r.stdout + ("\n" + r.stderr if r.stderr else "")).strip()
         return out[:8000] or "(done, no output)"
     except subprocess.TimeoutExpired:
         return f"Command timed out after {timeout_seconds} seconds."
+    finally:
+        ps1.unlink(missing_ok=True)
+
+
+def _unwrap_powershell(command: str) -> str:
+    """The AI often writes `powershell -Command "..."` around a command that already runs in
+    PowerShell; peel that wrapper off so the inner command runs as written."""
+    import re
+    m = re.match(r'(?is)^\s*(?:powershell|pwsh)(?:\.exe)?(?:\s+-(?:NoProfile|NoLogo|NonInteractive|'
+                 r'ExecutionPolicy\s+\w+|WindowStyle\s+\w+))*\s+-(?:Command|c)\s+(.*)$', command)
+    if not m:
+        return command
+    inner = m.group(1).strip()
+    if len(inner) >= 2 and inner[0] == inner[-1] == '"':
+        inner = inner[1:-1].replace('\\"', '"').replace('`"', '"')
+    elif len(inner) >= 2 and inner[0] == inner[-1] == "'":
+        inner = inner[1:-1].replace("''", "'")
+    elif inner.startswith("&") and inner.endswith("}"):
+        pass
+    return inner
 
 
 def run_as_admin(command: str) -> str:
@@ -195,6 +224,7 @@ def run_as_admin(command: str) -> str:
     installing for all users...). Windows shows its own UAC prompt that the user must accept."""
     import tempfile
     import uuid
+    command = _unwrap_powershell(command)
     danger = is_dangerous(command)
     if danger and not _ask(f"Run this as ADMINISTRATOR? It can't easily be undone.\n\n{command}", danger=True):
         return "User said no."
@@ -226,8 +256,8 @@ def open_website(url: str) -> str:
     return f"Opened {url}."
 
 
-def google_search(query: str) -> str:
-    """Open a Google search for the query in the browser."""
+def show_search_results(query: str) -> str:
+    """Open a Google search for the query in the user's browser, for them to look at."""
     webbrowser.open("https://www.google.com/search?q=" + urllib.parse.quote_plus(query))
     return f"Searching Google for {query}."
 
@@ -438,7 +468,7 @@ def search_in_files(text: str, folder: str, file_pattern: str = "*") -> list[str
 
 def web_search(query: str) -> list[dict]:
     """Search the web and return the top results (title, url, snippet) for you to read.
-    Follow up with read_webpage on the best result for details."""
+    Follow up with browse_page on the best result for details."""
     import html
     import re
     url = "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote_plus(query)
@@ -681,6 +711,90 @@ def set_brightness(percent: int) -> str:
         "This screen doesn't support brightness control from Windows."
 
 
+_PICTURE_DIRS = ["Pictures", "OneDrive/Pictures", "Desktop", "OneDrive/Desktop", "Downloads"]
+
+
+def set_wallpaper(image: str) -> str:
+    """Change the desktop wallpaper right away. `image` is a picture's file path, OR words
+    describing one (e.g. "mountain", "beach at sunset"): EDITH first looks for a matching
+    picture on this PC (Pictures, Desktop, Downloads), and if there is none she downloads a
+    free high-resolution photo from Wikimedia Commons into Pictures/EDITH Wallpapers."""
+    import ctypes
+    p = Path(image.strip().strip('"')).expanduser()
+    if not (p.suffix.lower() in (".jpg", ".jpeg", ".png", ".bmp", ".webp") and p.exists()):
+        found = _find_picture(image)
+        p = found or _download_wallpaper(image)
+        if not p:
+            return f"Couldn't find or download a picture of {image!r}. Give me a file path or other words."
+    if p.suffix.lower() == ".webp":                       # Windows wallpaper can't use webp
+        from PIL import Image
+        jpg = p.with_suffix(".jpg")
+        Image.open(p).convert("RGB").save(jpg, quality=95)
+        p = jpg
+    ok = ctypes.windll.user32.SystemParametersInfoW(20, 0, str(p.resolve()), 3)  # SPI_SETDESKWALLPAPER
+    return f"Wallpaper changed to {p}." if ok else f"Windows refused to set {p} as the wallpaper."
+
+
+def _find_picture(words: str):
+    terms = [w for w in re.findall(r"[a-z0-9]+", words.lower()) if w not in {"a", "the", "of", "picture", "photo", "image", "wallpaper"}]
+    if not terms:
+        return None
+    best = None
+    for d in _PICTURE_DIRS:
+        root = Path.home() / d
+        if not root.exists():
+            continue
+        for f in root.rglob("*"):
+            if f.suffix.lower() in (".jpg", ".jpeg", ".png", ".bmp", ".webp") and \
+                    all(t in f.stem.lower() for t in terms):
+                if best is None or f.stat().st_size > best.stat().st_size:
+                    best = f                              # the biggest = usually the best quality
+    return best
+
+
+def _download_wallpaper(words: str):
+    """A free landscape photo from Wikimedia Commons, at least 1600 px wide."""
+    q = urllib.parse.urlencode({"action": "query", "format": "json", "generator": "search",
+                                "gsrnamespace": 6, "gsrsearch": f"{words} filetype:bitmap", "gsrlimit": 25,
+                                "prop": "imageinfo", "iiprop": "url|size|mime", "iiurlwidth": 2560})
+    try:
+        req = urllib.request.Request("https://commons.wikimedia.org/w/api.php?" + q, headers={"User-Agent": "EDITH-assistant/1.0"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            pages = json.load(r).get("query", {}).get("pages", {})
+        cands = []
+        for pg in pages.values():
+            info = (pg.get("imageinfo") or [{}])[0]
+            w, h = info.get("width", 0), info.get("height", 1)
+            if info.get("mime") in ("image/jpeg", "image/png") and w >= 1600 and 1.3 <= w / h <= 2.4:
+                cands.append((pg.get("index", 99), info.get("thumburl") or info["url"], pg.get("title", "")))
+        if not cands:
+            return None
+        _, url, title = sorted(cands)[0]
+        folder = Path.home() / "Pictures" / "EDITH Wallpapers"
+        folder.mkdir(parents=True, exist_ok=True)
+        name = re.sub(r'[<>:"/\\|?*]+', "_", title.replace("File:", ""))[:80]
+        dest = folder / (Path(name).stem + (".png" if url.lower().endswith(".png") else ".jpg"))
+        req = urllib.request.Request(url, headers={"User-Agent": "EDITH-assistant/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            dest.write_bytes(r.read())
+        return dest
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def set_theme(mode: str) -> str:
+    """Switch Windows between dark mode and light mode (apps and taskbar). mode: 'dark' or 'light'."""
+    import ctypes
+    import winreg
+    light = 0 if mode.strip().lower().startswith("d") else 1
+    key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+    for name in ("AppsUseLightTheme", "SystemUsesLightTheme"):
+        winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, light)
+    winreg.CloseKey(key)
+    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "ImmersiveColorSet", 0x0002, 3000, None)
+    return f"Windows is now in {'light' if light else 'dark'} mode."
+
+
 def read_document(path: str) -> str:
     """Read ANY file the user shares: PDF, Word (.docx), Excel/CSV, PowerPoint (.pptx),
     images (looks at them), or text/code. Returns its content as text."""
@@ -745,6 +859,7 @@ def ask_expert(question: str, expert_type: str = "any") -> str:
 
 ALL_TOOLS = [
     ask_expert, run_as_admin, manage_window, clipboard, file_operation, set_brightness,
+    set_wallpaper, set_theme,
     read_document, restore_backup,
     type_text, press_keys, mouse_click, scroll_screen, get_screen_size,
     schedule_task, list_automations, cancel_automation,
@@ -752,7 +867,7 @@ ALL_TOOLS = [
     web_search, look_at_screen,
     get_system_status, open_app, close_app, list_running_apps, set_volume, toggle_mute,
     media_control, take_screenshot, lock_computer, run_powershell,
-    open_website, google_search, play_youtube, get_weather, read_webpage,
+    open_website, show_search_results, play_youtube, get_weather,
     find_files, open_path,
     add_note, read_notes, remember, forget, set_reminder,
 ]
@@ -760,6 +875,11 @@ ALL_TOOLS = [
 # File connector tools (reading images/PDF/Office files, creating PDF/Word/Excel, editing images).
 import files as _files  # noqa: E402
 ALL_TOOLS += _files.FILE_TOOLS
+
+# Internet research and free browsing (search → read pages → follow links).
+import web as _web  # noqa: E402
+research_web, browse_page = _web.research_web, _web.browse_page
+ALL_TOOLS += _web.WEB_TOOLS
 
 # Long-term conversation memory (searchable across restarts).
 import memory as _memory  # noqa: E402

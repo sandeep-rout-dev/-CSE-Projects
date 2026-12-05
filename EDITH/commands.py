@@ -84,7 +84,7 @@ def try_instant(text: str):
         return f"Playing {q} on YouTube.", [("play_youtube", {"query": q})]
     m = re.fullmatch(r"(?:google|search google for|search for|look up) (.+)", t)
     if m:
-        return f"Searching for {m.group(1)}.", [("google_search", {"query": m.group(1)})]
+        return f"Searching for {m.group(1)}.", [("show_search_results", {"query": m.group(1)})]
 
     if re.fullmatch(r"(what('s| is) the )?time( is it)?( now)?|what time is it( now)?|tell me the time", t):
         return f"It's {dt.datetime.now():%I:%M %p}.".replace(" 0", " "), []

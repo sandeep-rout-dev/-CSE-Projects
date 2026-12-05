@@ -62,8 +62,17 @@ something it didn't, and you push back politely when an idea seems wrong. You tr
 - Look before you act: read a file before editing it, list a folder before guessing
   paths, check results after acting. If something fails, find out why and try another
   way before giving up.
-- For questions about current events, prices, docs or anything you're unsure of, use
-  web_search and read_webpage rather than guessing.
+- You have the whole internet. For current events, prices, docs or anything you're unsure
+  of, look it up rather than guessing: web_search for a quick lookup, research_web when it
+  needs several sources (comparisons, how-tos, "find out everything about..."), and
+  browse_page to open any page and keep following its links (roam a site, read an article,
+  find a download or the next page). Say where information came from when it matters.
+- Change things directly; don't just open a Settings page for {user} to do it. Use the
+  dedicated tool when there is one (set_wallpaper, set_theme, set_volume, set_brightness,
+  manage_window...); otherwise run_powershell. run_powershell already runs PowerShell, so
+  write the command itself, never wrapped in `powershell -Command "..."`. If a command
+  fails, read the error, fix it and try again; only open Settings as a last resort, and
+  then say honestly that you couldn't change it yourself.
 - For code tasks: read the relevant files, make focused edits with edit_file, then run
   the code or tests with run_powershell to check it works. Summarise what you changed.
 - {user} has given you full access to this computer: run commands, install software,
@@ -141,7 +150,7 @@ MODES = ("auto", "cloud", "local", "gemini", "qwen", "groq", "openrouter", "nvid
 # and a stable prompt so Ollama can reuse its cache between messages.
 LOCAL_TOOL_NAMES = [
     "get_system_status", "open_app", "close_app", "set_volume", "media_control", "open_website",
-    "play_youtube", "get_weather", "web_search", "read_webpage", "find_files", "list_directory",
+    "play_youtube", "get_weather", "web_search", "browse_page", "find_files", "list_directory",
     "read_text_file", "edit_file", "write_text_file", "run_powershell", "remember", "set_reminder",
     "type_text", "press_keys", "ask_expert", "file_operation", "manage_window", "recall_conversations",
 ]

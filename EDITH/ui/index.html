@@ -350,6 +350,7 @@
       <h4>Shortcuts</h4>
       <div class="keys"><kbd>Ctrl Space</kbd><span>Start / stop talking</span><kbd>Esc</kbd><span>Stop her speaking</span><kbd>Ctrl K</kbd><span>Show / hide the conversation</span><kbd>Enter</kbd><span>Send message</span><kbd>Ctrl V</kbd><span>Paste an image for her</span></div>
     </div>
+    <p class="help" id="version" style="text-align:center;margin-top:6px"></p>
   </div>
 </aside>
 
@@ -536,7 +537,7 @@ function setChat(open) {
 }
 const FRIENDLY = { open_app: "Opening app", close_app: "Closing app", get_system_status: "Checking system", set_volume: "Setting volume",
   web_search: "Searching the web", read_webpage: "Reading a page", get_weather: "Checking weather", play_youtube: "Opening YouTube",
-  open_website: "Opening website", google_search: "Searching Google", read_text_file: "Reading a file", edit_file: "Editing a file",
+  open_website: "Opening website", show_search_results: "Opening Google", set_wallpaper: "Changing wallpaper", set_theme: "Switching theme", research_web: "Researching online", browse_page: "Browsing a page", read_text_file: "Reading a file", edit_file: "Editing a file",
   write_text_file: "Writing a file", list_directory: "Looking in a folder", find_files: "Finding files", run_powershell: "Running a command",
   look_at_screen: "Looking at your screen", remember: "Remembering", ask_expert: "Asking another AI", schedule_task: "Scheduling",
   take_screenshot: "Taking a screenshot", search_in_files: "Searching code", type_text: "Typing", press_keys: "Pressing keys",
@@ -668,6 +669,7 @@ function applySettings(s) {
   $("#speedrow").style.display = live ? "" : "none";
   $("#ackrow").style.display = live ? "" : "none";
   $("#acksw").classList.toggle("on", !!s.ack);
+  if (s.version) $("#version").textContent = `E.D.I.T.H. v${s.version}`;
   document.querySelectorAll("#speedseg button").forEach((b) => b.classList.toggle("on", Math.abs(parseFloat(b.dataset.v) - (s.speed || 1.25)) < 0.03));
   document.querySelectorAll("#engineseg button").forEach((b) => b.classList.toggle("on", b.dataset.v === s.voice_engine));
   $("#enginehelp").textContent = live

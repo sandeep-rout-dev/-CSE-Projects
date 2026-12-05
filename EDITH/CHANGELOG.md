@@ -1,0 +1,42 @@
+# Changelog
+
+All notable changes to E.D.I.T.H. Versions follow [Semantic Versioning](https://semver.org):
+MAJOR for big redesigns, MINOR for new features, PATCH for fixes.
+
+## [3.1.0] "Explorer" - 2026-12-05
+### Added
+- **Internet access**: Google Search built into live voice conversations for news, prices
+  and quick facts.
+- **Web research** (`research_web`): searches, reads several pages in parallel, follows up and
+  answers with sources. Quick / normal / deep. The full write-up appears in the chat.
+- **Free browsing** (`browse_page`): opens any page and returns its text and links, so EDITH
+  can keep clicking through a site.
+- **Direct PC settings**: `set_wallpaper` (a file, a picture on the PC, or a free photo
+  downloaded from Wikimedia Commons) and `set_theme` (dark / light mode).
+- Version number shown in Settings.
+
+### Fixed
+- PowerShell commands with quotes, `$variables` or a `powershell -Command "..."` wrapper failed
+  ("Incomplete string token"), so EDITH opened Settings instead of making changes. Commands
+  now run from a script file.
+- Live stall recovery no longer cancels an answer that is merely slow.
+
+### Changed
+- `google_search` tool renamed to `show_search_results` (it clashed with Google's built-in search).
+
+## [3.0.0] - 2026-12-05
+### Added
+- Real-time voice with Gemini Live: EDITH detects your turns herself, reacts instantly
+  ("Mm-hm"), answers in ~3 s, speaks faster (1.25x) and can be interrupted.
+- New desktop app (pywebview): animated core, live captions, hidden chat panel, settings drawer.
+- Memory of every conversation, file connector (PDF, Word, Excel, images), full computer-access
+  tools with backups, Hindi and 20+ languages.
+
+## [2.0.0]
+### Added
+- Hybrid multi-engine brain (Gemini, Groq, OpenRouter, Qwen, NVIDIA, Ollama, LM Studio),
+  instant command engine, automations, hands-free conversation.
+
+## [1.0.0]
+### Added
+- First version: voice assistant with a HUD window, powered by Gemini.

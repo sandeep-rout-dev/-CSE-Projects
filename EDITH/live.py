@@ -58,6 +58,11 @@ You are talking out loud with {user} in real time, like a quick phone call.
   tool, then give the answer in a sentence.
 - Never claim you can't know something a tool can check (time, battery, weather, files,
   web): use the tool.
+- The internet: use Google Search for anything current or factual you're not sure of
+  (news, scores, prices, people, events). When {user} wants something researched properly
+  (comparisons, "find out about...", "look into...", reviews, how-tos), say "Let me look
+  into it." and call research_web, then give the gist out loud; the full answer and
+  sources appear in the chat. To open a page and keep following its links, use browse_page.
 - Code, long lists and documents: say one sentence about them; they appear in the chat.
 - Text in [square brackets] comes from the app (typed messages, reminders): act on it naturally.
 """
@@ -210,7 +215,10 @@ class LiveVoice:
         self._mic_q = asyncio.Queue(maxsize=50)
         client = genai.Client(api_key=config.api_key(), http_options=types.HttpOptions(api_version="v1beta"))
         tool_map = {f.__name__: f for f in tools.ALL_TOOLS}
-        decls = [types.FunctionDeclaration.from_callable(client=client._api_client, callable=f) for f in tools.ALL_TOOLS]
+        # Google's own search is built in below (fresher and faster), so EDITH's DuckDuckGo
+        # search isn't offered here.
+        decls = [types.FunctionDeclaration.from_callable(client=client._api_client, callable=f)
+                 for f in tools.ALL_TOOLS if f.__name__ != "web_search"]
         try:
             mic = sd.InputStream(samplerate=IN_RATE, channels=1, dtype="int16", blocksize=FRAME // 2, callback=self._mic_cb)
             spk = sd.OutputStream(samplerate=OUT_RATE, channels=1, dtype="int16", blocksize=480,
@@ -231,7 +239,8 @@ class LiveVoice:
                     # voice by ~1 s. Off unless EDITH_LIVE_THINKING=on.
                     thinking_config=None if config.LIVE_THINKING else types.ThinkingConfig(thinking_budget=0),
                     system_instruction=self._instructions(),
-                    tools=[types.Tool(function_declarations=decls)],
+                    tools=[types.Tool(google_search=types.GoogleSearch()),    # live internet answers
+                           types.Tool(function_declarations=decls)],
                     speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
                         prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=config.LIVE_VOICE))),
                     input_audio_transcription=types.AudioTranscriptionConfig(),
@@ -519,6 +528,8 @@ class LiveVoice:
         t0 = time.time()
         result = await asyncio.to_thread(run_tool, fc.name, args, tool_map, lambda n, a: None)
         _log(f"tool {fc.name} took {time.time() - t0:.2f}s")
+        if fc.name == "research_web" and hasattr(self.ctl, "live_tool_result"):
+            self.ctl.live_tool_result(fc.name, result)    # full answer + sources into the chat
         if isinstance(result, str) and len(result) > 20000:
             result = result[:20000] + "…(truncated)"
         try:

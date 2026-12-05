@@ -115,6 +115,7 @@ class Controller:
                 "voices": [{"key": k, "name": n, "desc": d} for k, n, d in NEURAL_VOICES] if neural else [],
                 "voice_name": self.speaker.voice if neural else "", "permission": config.CONFIRM_MODE,
                 "language": config.REPLY_LANGUAGE, "barge": config.BARGE_IN, "ack": config.QUICK_ACK,
+                "version": __import__("version").__version__,
                 "voice_engine": "classic" if self._live_off else config.VOICE_ENGINE,
                 "live_voice": config.LIVE_VOICE, "speed": config.SPEECH_SPEED,
                 "live_voices": [{"key": n, "name": n, "desc": d} for n, d in LIVE_VOICES],
@@ -409,6 +410,13 @@ class Controller:
         self._live_begin_reply()
         shown = ", ".join(f"{k}={str(v)[:50]!r}" for k, v in args.items())
         self.emit("tool", id=self._lv["mid"], name=name, args=shown)
+
+    def live_tool_result(self, name: str, result) -> None:
+        """Long tool results she only summarises out loud (web research) go to the chat in full."""
+        mid = next(self._ids)
+        self.emit("ai_start", id=mid)
+        self.emit("delta", id=mid, text=str(result))
+        self.emit("ai_end", id=mid, meta="web research")
 
     def live_interrupted(self) -> None:
         self._live_finish_turn(interrupted=True)
