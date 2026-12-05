@@ -3,6 +3,12 @@
 All notable changes to E.D.I.T.H. Versions follow [Semantic Versioning](https://semver.org):
 MAJOR for big redesigns, MINOR for new features, PATCH for fixes.
 
+## [3.2.0] - 2026-12-05
+### Added
+- Global shortcut **Ctrl + Alt + E**: starts EDITH, or brings her window to the front if she's
+  already open (`start_edith.pyw`). `make_shortcut.py` creates the Start Menu and desktop
+  shortcuts with a new icon (`ui/edith.ico`); pass another key combination to change it.
+
 ## [3.1.4] - 2026-12-05
 ### Fixed
 - She cut her own answers off after a few words: her voice coming back through the mic was
