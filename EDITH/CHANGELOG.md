@@ -3,6 +3,13 @@
 All notable changes to E.D.I.T.H. Versions follow [Semantic Versioning](https://semver.org):
 MAJOR for big redesigns, MINOR for new features, PATCH for fixes.
 
+## [3.1.2] - 2026-12-05
+### Fixed
+- Her voice broke up when Google streamed audio unevenly or slower than she speaks. Playback
+  now starts with a 0.3 s cushion and re-buffers instead of stuttering, the 1.25x speed-up
+  eases back to normal while audio is arriving slowly, and the speed-up no longer fades out
+  mid-word during short delivery hiccups.
+
 ## [3.1.1] - 2026-12-05
 ### Fixed
 - The caption area (status, "You said", her reply, suggestions) overlapped the typing bar on

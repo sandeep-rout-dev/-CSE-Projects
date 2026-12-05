@@ -35,6 +35,7 @@ LIVE_VOICES = [("Sulafat", "warm"), ("Aoede", "breezy, natural"), ("Despina", "s
 IN_RATE, OUT_RATE = 16000, 24000
 FRAME = 640                                    # 20 ms of 16 kHz mono int16 per message
 MIME = f"audio/pcm;rate={IN_RATE}"
+CUSHION_BYTES = int(OUT_RATE * 0.3) * 2         # 0.3 s of her voice queued before playing
 # How long you must be quiet before EDITH treats your sentence as finished (seconds; 0.54 by
 # default). Shorter = she answers sooner; longer = she waits through longer pauses (commas,
 # "umm") without cutting your sentence in two.
@@ -118,6 +119,7 @@ class LiveVoice:
     def clear_playback(self) -> None:
         with self._lock:
             self._buf.clear()
+            self._holding, self._hold_since = True, 0.0
         self._stretch_reset = True              # the live thread resets the speed-up state itself
 
     _stretch_reset = False
@@ -134,6 +136,18 @@ class LiveVoice:
             self.stretch.reset()
             return b""
         return self.stretch.flush()
+
+    def _queue_audio(self, pcm: bytes) -> None:
+        """Speed up a chunk of her voice and queue it. The speed-up applies fully only while
+        enough audio is queued: when Google delivers slowly she eases toward normal speed
+        instead of running dry and breaking up."""
+        with self._lock:
+            queued = len(self._buf) / (2 * OUT_RATE)
+        target = config.SPEECH_SPEED
+        self.stretch.speed = 1.0 + (target - 1.0) * min(1.0, queued / 0.8) if target > 1 else target
+        sped = self._sped(pcm)
+        with self._lock:
+            self._buf.extend(sped)
 
     def set_speed(self, speed: float) -> None:
         self.stretch.speed = float(speed)
@@ -191,11 +205,37 @@ class LiveVoice:
                 pass
         self._mic_q.put_nowait(item)
 
+    # Smooth playback: Google streams her voice in uneven bursts and sometimes slower than she
+    # speaks it, so playing every chunk the moment it lands made her voice break up. Start (and,
+    # after running dry mid-sentence, resume) only with a small cushion of audio queued.
+    _holding = True                             # waiting for the cushion before playing
+    _hold_since = 0.0
+    _underruns = 0                              # mid-answer gaps (logged per answer)
+
     def _spk_cb(self, outdata, frames, t, status) -> None:
         need = frames * 2
+        now = time.time()
         with self._lock:
-            chunk = bytes(self._buf[:need])
-            del self._buf[:need]
+            avail = len(self._buf)
+            if self._holding and avail:
+                if not self._hold_since:
+                    self._hold_since = now
+                # go when there's a cushion, when nothing more is coming (answer complete, or a
+                # local "Mm-hm"), or after waiting 0.8 s anyway
+                # (a bigger cushion once delivery has proved slow in this answer)
+                cushion = CUSHION_BYTES * (1 + min(2, self._underruns))
+                if avail >= cushion or not self._generating or now - self._hold_since > 0.8 + 0.4 * min(2, self._underruns):
+                    self._holding, self._hold_since = False, 0.0
+            if self._holding:
+                chunk = b""
+            else:
+                chunk = bytes(self._buf[:need])
+                del self._buf[:need]
+                if len(chunk) < need and self._generating:      # ran dry mid-answer: rebuffer
+                    self._holding, self._hold_since = True, 0.0
+                    self._underruns += 1
+                elif not self._buf and not self._generating:
+                    self._holding = True                        # next answer starts with a cushion
         if chunk:
             self._last_play = time.time()
             a = np.frombuffer(chunk, dtype=np.int16)
@@ -438,7 +478,9 @@ class LiveVoice:
         while True:
             await asyncio.sleep(0.05)
             now = time.time()
-            if len(self.stretch.inbuf) and now - self._last_audio_in > 0.15:
+            # Only when nothing more is coming soon (a pause before a tool runs): flushing during
+            # a short delivery hiccup faded out mid-word and made her voice sound broken.
+            if len(self.stretch.inbuf) and now - self._last_audio_in > (0.15 if not self._generating else 0.6):
                 tail = self._sped_tail()
                 with self._lock:
                     self._buf.extend(tail)
@@ -510,12 +552,13 @@ class LiveVoice:
                                 self._first_audio_for = self.local_end
                                 self.turn_latency = now - self.local_end
                                 _log(f"you stopped → her voice: {self.turn_latency:.2f}s")
-                            sped = self._sped(part.inline_data.data)   # faster, same pitch
-                            with self._lock:
-                                self._buf.extend(sped)
+                            self._queue_audio(part.inline_data.data)
                             self.ctl.live_audio()
                 if sc.turn_complete:
                     self._generating = self.awaiting_reply = False
+                    if self._underruns:
+                        _log(f"her voice ran dry {self._underruns}x in that answer (slow delivery from Google)")
+                        self._underruns = 0
                     tail = self._sped_tail()
                     with self._lock:
                         self._buf.extend(tail)
